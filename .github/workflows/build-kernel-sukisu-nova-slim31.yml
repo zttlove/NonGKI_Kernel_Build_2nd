@@ -15,8 +15,11 @@ name: "Build Kernel with SukiSU Nova (Slim31 - /proc/cmdline verifiedbootstate v
 #   消融：默认值仍为 1（bit4 关闭，行为与 slim30 相同）；运行期
 #   echo 17 > /proc/sys/kernel/slim28_probe_camouflage 开启（bit0 kill 伪装
 #   + bit4 cmdline 过滤），随后复测 Trust Attestor 验证 L0 转 PASS。
-#   锚点取自交叉校验过的 vanilla v5.4 完整 tar 包 fs/proc/cmdline.c
-#   （全文件仅 19 行、单一输出点），fail-fast：锚点失配直接报错不静默。
+#   锚点设计：厂商树（zttlove f4c3fdd4）的 cmdline_proc_show 在 vanilla 形态
+#   之前多出 SUSFS 的 #ifdef 伪装分支（CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG，
+#   该 CONFIG 已开但静态键默认关闭），故锚点取与 vanilla 一致的公共尾部
+#   （seq_puts/seq_putc/return 三行），两种树形态均唯一命中；
+#   fail-fast：锚点失配直接报错不静默。
 # ─────────────────────────────────────────────────────────────────────────────
 # slim30 (2026-11-28)：socket 视图一致性——「很卡」的提速实验（假设检验型步骤）。
 #   假设（来自 slim27 trace 实录）：春秋的扫描逻辑被 kill() 的 ESRCH 扰乱后
@@ -2060,6 +2063,11 @@ jobs:
           set -euo pipefail
 
           echo "== slim31：/proc/cmdline 对 uid>=10000/shell 隐藏 androidboot.verifiedbootstate= token =="
+          # 锚点设计：厂商树（SukiSU 集成版）的 cmdline_proc_show 在 vanilla 形态
+          # 之前插入了 CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG 的 #ifdef 分支，
+          # 因此锚点不取整个函数体，而取与 vanilla 完全一致的公共尾部
+          # （seq_puts/seq_putc/return 三行）——两种树形态均唯一命中。
+          # include/extern 声明插在函数签名之前，与 #ifdef 分支无耦合。
           python3 - <<'PYEOF'
           import sys
           p = 'fs/proc/cmdline.c'
@@ -2067,24 +2075,25 @@ jobs:
           if 'slim31_cmdline' in s:
               print('cmdline view filter already present - skipping')
               sys.exit(0)
-          anchor = (
-              'static int cmdline_proc_show(struct seq_file *m, void *v)\n'
-              '{\n'
-              '\tseq_puts(m, saved_command_line);\n'
-              '\tseq_putc(m, \'\\n\');\n'
-              '\treturn 0;\n'
-              '}\n')
-          n1 = s.count(anchor)
+          sig_anchor = 'static int cmdline_proc_show(struct seq_file *m, void *v)\n'
+          n1 = s.count(sig_anchor)
           if n1 != 1:
-              sys.exit('::error::anchor1 (cmdline_proc_show body) hits=%d - NOT applied' % n1)
-          new = (
+              sys.exit('::error::anchor1 (cmdline_proc_show signature) hits=%d - NOT applied' % n1)
+          prelude = (
               '#include <linux/cred.h> /* slim31_cmdline: current_uid */\n'
               '#include <linux/string.h> /* slim31_cmdline: strncmp */\n'
               '\n'
               'extern int slim28_probe_camouflage_mode; /* slim31_cmdline: shared runtime toggle, defined in kernel/signal.c */\n'
-              '\n'
-              'static int cmdline_proc_show(struct seq_file *m, void *v)\n'
-              '{\n'
+              '\n')
+          s = s.replace(sig_anchor, prelude + sig_anchor, 1)
+          tail_anchor = (
+              '\tseq_puts(m, saved_command_line);\n'
+              '\tseq_putc(m, \'\\n\');\n'
+              '\treturn 0;\n')
+          n2 = s.count(tail_anchor)
+          if n2 != 1:
+              sys.exit('::error::anchor2 (seq_puts tail) hits=%d - NOT applied' % n2)
+          tail_new = (
               '\t/* slim31_cmdline: hide the androidboot.verifiedbootstate= token from\n'
               '\t * unprivileged readers when bit4 is set, so /proc/cmdline stays\n'
               '\t * consistent with the spoofed ro.boot.verifiedbootstate property.\n'
@@ -2116,11 +2125,8 @@ jobs:
               '\t\tseq_putc(m, \'\\n\');\n'
               '\t\treturn 0;\n'
               '\t}\n'
-              '\tseq_puts(m, saved_command_line);\n'
-              '\tseq_putc(m, \'\\n\');\n'
-              '\treturn 0;\n'
-              '}\n')
-          s = s.replace(anchor, new, 1)
+              + tail_anchor)
+          s = s.replace(tail_anchor, tail_new, 1)
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           print('cmdline view filter inserted (bit4 gated)')
           PYEOF
