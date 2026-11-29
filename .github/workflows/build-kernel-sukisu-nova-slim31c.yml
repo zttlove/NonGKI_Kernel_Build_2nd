@@ -116,7 +116,7 @@ on:
         default: "0xEF53"
         type: string
       camouflage_default_mode:
-        description: "slim30：探测伪装开关默认值（bit0=kill bit1=ptrace bit2=unix视图 bit3=netlink-diag；消融用默认 1，定案后可固化 5 或 13）"
+        description: "slim31c：探测伪装开关默认值（bit0=kill bit2=unix视图 bit4=cmdline bit5=getpriority伪装nice0；消融用默认 1，本轮建议固化 33）"
         required: false
         default: "1"
         type: choice
@@ -126,6 +126,9 @@ on:
           - "7"
           - "13"
           - "15"
+          - "17"
+          - "33"
+          - "49"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # ─────────────────────────────────────────────────────────────────────────────
