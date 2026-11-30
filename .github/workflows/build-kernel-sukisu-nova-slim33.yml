@@ -540,9 +540,12 @@ jobs:
           removed = s[i:j]
           print("--- cpufreq replaced span (%d bytes) ---" % len(removed))
           print(removed[:1600])
-          if removed.count("cpufreq_register_driver") > 1 or \
-             removed.count("register_cpu_cycle_counter_cb") > 1:
-              sys.exit("::error::replaced span contains duplicate register calls - review the printed span")
+          # 只数调用点（"= xxx("），注释里提到函数名不算——厂商树的注释
+          # 就写了 cpufreq_register_driver()，按裸子串数会误判成重复调用。
+          n_cpd = removed.count("= cpufreq_register_driver(&cpufreq_qcom_hw_driver);")
+          n_ccb = removed.count("= register_cpu_cycle_counter_cb(&cycle_counter_cb);")
+          if n_cpd != 1 or n_ccb != 1:
+              sys.exit("::error::replaced span has %d cpufreq_register_driver / %d cycle_counter calls (expected 1/1) - review the printed span" % (n_cpd, n_ccb))
           for tok in ("platform_set_drvdata(", "devm_", "goto err"):
               if tok in removed:
                   print("::warning::replaced span contains %r - review the printed span" % tok)
