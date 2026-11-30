@@ -1,0 +1,133 @@
+name: "Probe SUSFS 2.4 port surface (no build, ~1 min)"
+
+# 目的：把 SUSFS 2.4 补丁会碰到的 21 个文件 + BakaSU/SukiSU 相关的 3 个文件，
+# 从 vendor 树原样抓回来，并打印 SUSFS 版本 / 命令表 / 关键钩子命中位置。
+# 拿到 artifact 后就能逐文件给出"可直接打 / 需改写 / 会冲突"的移植工单。
+# 不编译，不碰内核产物。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout vendor kernel
+        uses: actions/checkout@v5
+        with:
+          repository: zttlove/android_kernel_xiaomi_sm8350-hyperos
+          ref: dynamic
+          path: kernel
+          fetch-depth: 1
+
+      - name: Collect files
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          echo "== kernel: $(git log -1 --format='%h %s') =="
+          echo "== full sha: $(git rev-parse HEAD) =="
+          echo "== version: $(grep -m1 -E '^(VERSION|PATCHLEVEL|SUBLEVEL)' Makefile | tr '\n' ' ') =="
+
+          FILES="
+          fs/susfs.c
+          include/linux/susfs.h
+          include/linux/susfs_def.h
+          fs/namei.c
+          fs/readdir.c
+          fs/namespace.c
+          fs/super.c
+          fs/stat.c
+          fs/statfs.c
+          fs/proc/base.c
+          fs/proc/fd.c
+          fs/proc/cmdline.c
+          fs/proc/task_mmu.c
+          fs/proc_namespace.c
+          fs/notify/fdinfo.c
+          kernel/sys.c
+          kernel/kallsyms.c
+          block/ioprio.c
+          mm/memory.c
+          fs/Makefile
+          security/selinux/avc.c
+          security/selinux/selinuxfs.c
+          security/selinux/hooks.c
+          security/selinux/ss/services.c
+          drivers/kernelsu/feature/susfs.c
+          drivers/kernelsu/ksu.h
+          "
+
+          rm -rf ../probe-files
+          mkdir -p ../probe-files
+          : > ../probe-files/report.txt
+
+          for f in $FILES; do
+            if [ -f "$f" ]; then
+              mkdir -p "../probe-files/$(dirname "$f")"
+              cp "$f" "../probe-files/$f"
+              printf '%-46s lines=%-7s bytes=%s\n' "$f" "$(wc -l < "$f")" "$(wc -c < "$f")" >> ../probe-files/report.txt
+            else
+              printf '%-46s MISSING\n' "$f" >> ../probe-files/report.txt
+            fi
+          done
+          cat ../probe-files/report.txt
+
+      - name: SUSFS version and command table
+        working-directory: kernel
+        run: |
+          set -uo pipefail
+          OUT=../probe-files/symbols.txt
+          : > "$OUT"
+
+          echo "===== SUSFS_VERSION / variant =====" >> "$OUT"
+          grep -rn 'SUSFS_VERSION\|SUSFS_VARIANT\|susfs version' fs/susfs.c include/linux/susfs_def.h 2>/dev/null >> "$OUT"
+
+          echo "" >> "$OUT"
+          echo "===== CMD_SUSFS_* in include/linux/susfs_def.h =====" >> "$OUT"
+          grep -nE '#define[[:space:]]+CMD_SUSFS_' include/linux/susfs_def.h 2>/dev/null >> "$OUT" || echo '(no CMD list)' >> "$OUT"
+
+          echo "" >> "$OUT"
+          echo "===== struct st_susfs_* (ABI) =====" >> "$OUT"
+          grep -nE '^struct st_susfs_' include/linux/susfs_def.h 2>/dev/null >> "$OUT" || echo '(none)' >> "$OUT"
+
+          echo "" >> "$OUT"
+          echo "===== CONFIG_KSU_SUSFS_* =====" >> "$OUT"
+          grep -rhoE 'CONFIG_KSU_SUSFS_[A-Z0-9_]+' fs/susfs.c include/linux/susfs_def.h 2>/dev/null | sort -u >> "$OUT"
+
+          echo "" >> "$OUT"
+          echo "===== functions defined in fs/susfs.c =====" >> "$OUT"
+          grep -nE '^[A-Za-z_][A-Za-z0-9_ \*]*susfs_[A-Za-z0-9_]+\([^;]*\)[[:space:]]*$' fs/susfs.c 2>/dev/null >> "$OUT"
+          grep -nE '^[A-Za-z_][A-Za-z0-9_ \*]*susfs_[A-Za-z0-9_]+\([^;]*\)[[:space:]]*\{' fs/susfs.c 2>/dev/null >> "$OUT"
+
+          echo "" >> "$OUT"
+          echo "===== 2.4 hook anchors present in this tree? =====" >> "$OUT"
+          for pat in 'susfs_statfs_by_dentry' 'susfs_is_inode_sus_kstat' 'susfs_sus_kstat_spoof_vfs_statfs' \
+                     'susfs_add_sus_path' 'susfs_add_sus_path_loop' 'susfs_set_sus_path_uid_filter' \
+                     'susfs_add_open_redirect' 'susfs_add_sus_map' 'susfs_is_priority_uid_filtered' \
+                     'susfs_show_version' 'susfs_is_avc_log_spoofing_enabled' 'susfs_ksu_sid' \
+                     'filldir64' 'proc_map_files_readdir' 'ioprio_set' 'susfs_is_sus_type_rcu'; do
+            n=$(grep -rl "$pat" fs/ kernel/ block/ mm/ security/ include/ 2>/dev/null | wc -l)
+            printf '%-42s files=%s\n' "$pat" "$n" >> "$OUT"
+          done
+
+          echo "" >> "$OUT"
+          echo "===== BakaSU / vendor selinux hooks (must be preserved) =====" >> "$OUT"
+          grep -nE 'bakasu|fake_status|ksu_selinux_hide|my_sel_open_handle_status|my_write_access' \
+               security/selinux/selinuxfs.c security/selinux/hooks.c 2>/dev/null >> "$OUT"
+
+          echo "" >> "$OUT"
+          echo "===== SUSFS hooks already present in shared files =====" >> "$OUT"
+          for f in fs/statfs.c fs/namespace.c fs/proc/cmdline.c fs/proc/task_mmu.c fs/proc_namespace.c fs/readdir.c fs/proc/fd.c block/ioprio.c fs/namei.c; do
+            printf '%-28s susfs_refs=%s\n' "$f" "$(grep -c 'susfs' "$f" 2>/dev/null || true)" >> "$OUT"
+          done
+
+          cat "$OUT"
+
+      - name: Upload probe artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: susfs24-probe
+          path: probe-files/
+          if-no-files-found: error
