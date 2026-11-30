@@ -22,7 +22,7 @@ name: "Build Kernel with SukiSU Nova (Slim35 - rename route: comm+cmdline alias,
 #   3) 改名只动 comm，cmdline 仍是 "/data/adb/ksu/bin/ksud ..."，是改名路线
 #      最大暴露面（mode 0444 任何 app 可读；SUSFS sus_path 只拦路径解析，
 #      不拦这段文本）。修正：新增 fs/proc/base.c 的 proc_pid_cmdline_read
-#      补丁——uid>=10000/shell 读者，若 argv 前 256 字节（memmem 整段搜、
+#      补丁——uid>=10000/shell 读者，若 argv 前 256 字节（strnstr 整段搜、
 #      含 NUL，覆盖 sh /data/adb/ksu/*.sh 这类 argv[1] 才带路径的脚本进程）
 #      含 "ksu"，输出 "<alias>\0" 与 comm 自洽；root/system 视图不变。
 #   exe 链接/maps 不需要处理：app 对 root 进程的 /proc/<pid>/exe 与 maps
@@ -2513,7 +2513,7 @@ jobs:
           # 改名路线（slim34）只动 comm；cmdline 仍是 "/data/adb/ksu/bin/ksud ..."，
           # 是改名路线最大的暴露面：cmdline mode 0444 任何 app 可读，且 SUSFS
           # sus_path 只拦路径解析、不拦这段文本内容。这里对 uid>=10000/shell 读者：
-          # 若 argv 前 256 字节（memmem 整段搜、含 NUL，覆盖 sh /data/adb/ksu/*.sh
+          # 若 argv 前 256 字节（strnstr 整段搜、含 NUL，覆盖 sh /data/adb/ksu/*.sh
           # 这类 argv[1] 才带路径的脚本进程）含 "ksu"，则输出 "<alias>\0"，
           # 与 comm 自洽；root/system(1000) 视图不变。
           # 锚点：fs/proc/base.c 的 proc_pid_cmdline_read（vendor master 实文件唯一命中）；
@@ -2561,7 +2561,7 @@ jobs:
               "\tn = access_remote_vm(mm, mm->arg_start, kbuf, len, FOLL_FORCE);\n"
               "\tif (n <= 0)\n"
               "\t\tgoto out;\n"
-              "\tif (memmem(kbuf, n, \"ksu\", 3)) {\n"
+              "\tif (strnstr(kbuf, \"ksu\", n)) {\n"
               "\t\tmmput(mm);\n"
               "\t\t*alen = strlen(alias) + 1;\n"
               "\t\treturn true;\n"
