@@ -3348,6 +3348,7 @@ jobs:
           echo "-- string literals preserved: manager ABI [ksu_driver] intact"
 
       - name: Sanitize kallsyms symbol names (slim38, build-time substring sweep)
+        working-directory: kernel
         run: |
           set -euo pipefail
           echo "== slim38：kallsyms 符号名构建期子串净化（ksu→kxu、susfs→suxfs，等长原地替换，常开）=="
