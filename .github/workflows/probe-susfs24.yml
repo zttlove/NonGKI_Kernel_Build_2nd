@@ -4,6 +4,9 @@ name: "Probe SUSFS 2.4 port surface (no build, ~1 min)"
 # 从 vendor 树原样抓回来，并打印 SUSFS 版本 / 命令表 / 关键钩子命中位置。
 # 拿到 artifact 后就能逐文件给出"可直接打 / 需改写 / 会冲突"的移植工单。
 # 不编译，不碰内核产物。
+#
+# 注意：GitHub 的 bash 默认带 -e；本工作流第二步显式 set +e，
+# 且所有可能"无匹配"的 grep 都带 || true，避免探针自己把自己跑挂。
 
 on:
   workflow_dispatch:
@@ -77,29 +80,30 @@ jobs:
       - name: SUSFS version and command table
         working-directory: kernel
         run: |
-          set -uo pipefail
+          set +e -u -o pipefail
           OUT=../probe-files/symbols.txt
           : > "$OUT"
 
           echo "===== SUSFS_VERSION / variant =====" >> "$OUT"
-          grep -rn 'SUSFS_VERSION\|SUSFS_VARIANT\|susfs version' fs/susfs.c include/linux/susfs_def.h 2>/dev/null >> "$OUT"
+          grep -rn 'SUSFS_VERSION\|SUSFS_VARIANT' fs/susfs.c include/linux/susfs_def.h >> "$OUT" 2>/dev/null || true
+          grep -rn 'susfs version' fs/susfs.c include/linux/susfs_def.h >> "$OUT" 2>/dev/null || true
 
           echo "" >> "$OUT"
           echo "===== CMD_SUSFS_* in include/linux/susfs_def.h =====" >> "$OUT"
-          grep -nE '#define[[:space:]]+CMD_SUSFS_' include/linux/susfs_def.h 2>/dev/null >> "$OUT" || echo '(no CMD list)' >> "$OUT"
+          grep -nE '#define[[:space:]]+CMD_SUSFS_' include/linux/susfs_def.h >> "$OUT" 2>/dev/null || echo '(no CMD list)' >> "$OUT"
 
           echo "" >> "$OUT"
           echo "===== struct st_susfs_* (ABI) =====" >> "$OUT"
-          grep -nE '^struct st_susfs_' include/linux/susfs_def.h 2>/dev/null >> "$OUT" || echo '(none)' >> "$OUT"
+          grep -nE '^struct st_susfs_' include/linux/susfs_def.h >> "$OUT" 2>/dev/null || echo '(none)' >> "$OUT"
 
           echo "" >> "$OUT"
           echo "===== CONFIG_KSU_SUSFS_* =====" >> "$OUT"
-          grep -rhoE 'CONFIG_KSU_SUSFS_[A-Z0-9_]+' fs/susfs.c include/linux/susfs_def.h 2>/dev/null | sort -u >> "$OUT"
+          grep -rhoE 'CONFIG_KSU_SUSFS_[A-Z0-9_]+' fs/susfs.c include/linux/susfs_def.h 2>/dev/null | sort -u >> "$OUT" || true
 
           echo "" >> "$OUT"
-          echo "===== functions defined in fs/susfs.c =====" >> "$OUT"
-          grep -nE '^[A-Za-z_][A-Za-z0-9_ \*]*susfs_[A-Za-z0-9_]+\([^;]*\)[[:space:]]*$' fs/susfs.c 2>/dev/null >> "$OUT"
-          grep -nE '^[A-Za-z_][A-Za-z0-9_ \*]*susfs_[A-Za-z0-9_]+\([^;]*\)[[:space:]]*\{' fs/susfs.c 2>/dev/null >> "$OUT"
+          echo "===== susfs_* functions defined in fs/susfs.c =====" >> "$OUT"
+          grep -nE 'susfs_[A-Za-z0-9_]+\(.*\)[[:space:]]*$' fs/susfs.c 2>/dev/null >> "$OUT" || true
+          grep -nE 'susfs_[A-Za-z0-9_]+\(.*\)[[:space:]]*\{' fs/susfs.c 2>/dev/null >> "$OUT" || true
 
           echo "" >> "$OUT"
           echo "===== 2.4 hook anchors present in this tree? =====" >> "$OUT"
@@ -108,14 +112,14 @@ jobs:
                      'susfs_add_open_redirect' 'susfs_add_sus_map' 'susfs_is_priority_uid_filtered' \
                      'susfs_show_version' 'susfs_is_avc_log_spoofing_enabled' 'susfs_ksu_sid' \
                      'filldir64' 'proc_map_files_readdir' 'ioprio_set' 'susfs_is_sus_type_rcu'; do
-            n=$(grep -rl "$pat" fs/ kernel/ block/ mm/ security/ include/ 2>/dev/null | wc -l)
+            n=$(grep -rl "$pat" fs/ kernel/ block/ mm/ security/ include/ 2>/dev/null | wc -l || true)
             printf '%-42s files=%s\n' "$pat" "$n" >> "$OUT"
           done
 
           echo "" >> "$OUT"
           echo "===== BakaSU / vendor selinux hooks (must be preserved) =====" >> "$OUT"
           grep -nE 'bakasu|fake_status|ksu_selinux_hide|my_sel_open_handle_status|my_write_access' \
-               security/selinux/selinuxfs.c security/selinux/hooks.c 2>/dev/null >> "$OUT"
+               security/selinux/selinuxfs.c security/selinux/hooks.c >> "$OUT" 2>/dev/null || true
 
           echo "" >> "$OUT"
           echo "===== SUSFS hooks already present in shared files =====" >> "$OUT"
@@ -123,11 +127,16 @@ jobs:
             printf '%-28s susfs_refs=%s\n' "$f" "$(grep -c 'susfs' "$f" 2>/dev/null || true)" >> "$OUT"
           done
 
+          echo "" >> "$OUT"
+          echo "===== END =====" >> "$OUT"
+
           cat "$OUT"
+          exit 0
 
       - name: Upload probe artifact
         uses: actions/upload-artifact@v6
+        if: always()
         with:
           name: susfs24-probe
           path: probe-files/
-          if-no-files-found: error
+          if-no-files-found: warn
