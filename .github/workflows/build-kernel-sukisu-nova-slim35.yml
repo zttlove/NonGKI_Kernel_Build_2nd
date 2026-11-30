@@ -9,6 +9,13 @@ name: "Build Kernel with SukiSU Nova (Slim35 - rename route: comm+cmdline alias,
 #      修正：正则改 \*\s*bprm，去掉 continue-on-error（fail-fast）。
 #      已在厂商树 master 的 fs/exec.c 上实测：插入点落在 __set_task_comm()
 #      之后（setup_new_exec 末尾），改名生效。
+#   1b) [致命，构建失败] 修完锚点后首次真正编译，暴露 slim34 的第二个 bug：
+#      它写的 set_task_comm(current, alias, true) 是 3 参数调用，但这棵树的
+#      set_task_comm 是 sched.h 里的 2 参数 inline（tsk, from）；3 参数的是
+#      fs/exec.c 里非 inline 的 __set_task_comm(tsk, buf, exec)。厂商树
+#      setup_new_exec 原本就是 __set_task_comm(current, kbasename(...), true)。
+#      修正：改用 __set_task_comm（同文件定义、无需声明），并原地包住原有的
+#      __set_task_comm 调用成 if/else（一次设置，exec=true 保留 comm 事件）。
 #   2) mode 强制 0 会关掉 bit4（/proc/cmdline verifiedbootstate 过滤，slim31）
 #      → Trust Attestor L0 回归。bit4 只改 /proc/cmdline 文本，与进程可见性
 #      无关，不会制造矛盾，没有理由跟着关。修正：hide_procs=false 时强制 16。
@@ -2467,12 +2474,12 @@ jobs:
                       break
               j += 1
           body = s[i:j + 1]
-          call = re.search(r'^([ \t]*)set_task_comm\([^\n]*\);\n', body, re.M)
+          call = re.search(r'^([ \t]*)__?set_task_comm\([^\n]*\);\n', body, re.M)
           if call:
               ind = call.group(1)
               repl = (ind + '/* slim34: daemon comm alias (ksud -> ' + alias + ') */\n'
                       + ind + 'if (bprm->filename && strstr(bprm->filename, "ksud"))\n'
-                      + ind + '\tset_task_comm(current, "' + alias + '", true);\n'
+                      + ind + '\t__set_task_comm(current, "' + alias + '", true);\n'
                       + ind + 'else\n'
                       + call.group(0))
               start = i + call.start()
@@ -2482,14 +2489,14 @@ jobs:
               ind = '\t'
               ins = ('\n' + ind + '/* slim34: daemon comm alias (ksud -> ' + alias + ') */\n'
                      + ind + 'if (bprm->filename && strstr(bprm->filename, "ksud"))\n'
-                     + ind + '\tset_task_comm(current, "' + alias + '", true);\n')
+                     + ind + '\t__set_task_comm(current, "' + alias + '", true);\n')
               s = s[:j] + ins + s[j:]
               print('comm alias appended at setup_new_exec() end (no set_task_comm inside)')
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           PYEOF
           grep -q "slim34: daemon comm alias" fs/exec.c \
             || { echo "::error::comm alias not applied (see step output)"; exit 1; }
-          grep -q "set_task_comm(current, \"${DAEMON_COMM}\", true)" fs/exec.c \
+          grep -q "__set_task_comm(current, \"${DAEMON_COMM}\", true)" fs/exec.c \
             || { echo "::error::comm alias assertion failed"; exit 1; }
           grep -n -B3 -A6 'slim34: daemon comm alias' fs/exec.c
           echo "-- exec: ksud will appear as ${DAEMON_COMM} in /proc, ps, kill and socket views"
