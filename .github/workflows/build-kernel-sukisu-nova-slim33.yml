@@ -5,8 +5,10 @@ name: "Build Kernel with SukiSU Nova (Slim33 - review fixes: slim* obfuscation, 
 #      bakasu_/fake_status；KALLSYMS_ALL=y 下它们会原样出现在 /proc/kallsyms
 #      （slim28_probe_camouflage_mode / slim27_unprivileged_probe_hidden /
 #      slim30_unix_sock_hidden / slim30_nl_sk_hidden / slim31c_getprio_hidden），
-#      比 ksu 更露骨。混淆新增 slim\d+[a-z]?_ -> rsl_；运行时开关改名为
-#      proc_view_mask、mode 0600（原 slim28_probe_camouflage/0644 对任何 app 可见）。
+#      比 ksu 更露骨。混淆新增 slim25..slim39_ -> rsl25..rsl39_（保留数字，
+#      只动我们注入的前缀；厂商 stock 名 slim1_/slim2_/slimbus_ 一律不碰）；
+#      运行时开关改名为 proc_view_mask、mode 0600（原 slim28_probe_camouflage/0644
+#      对任何 app 可见）。
 #   2) P0：netlink diag 的 slim30_nl_sk_hidden() 用 get_pid_task() 取引用却从未
 #      put_task_struct()，每次 dump 漏一个 task_struct 引用（bit3 模式 13/15 下）。
 #   3) P0：getpriority（bit5）原来的 retval = 0; break; 若 switch 之后还有
@@ -2574,8 +2576,12 @@ jobs:
           # fake_status、fake_status_initialize_key、bakasu_fake_status_init。
           pat_bakasu = re.compile(r'bakasu_')
           pat_fake = re.compile(r'fake_status')
-          # slim33: slim27/28/30/31c 这批新标识符同样会进 /proc/kallsyms。
-          pat_slim = re.compile(r'slim\d+[a-z]?_')
+          # slim33: 只改 slim25..slim39 这类“我们注入”的前缀，并且保留数字。
+          # 厂商音频树里有 slim1_/slim2_/slim3_ 这类 stock 名（msm-pcm-routing-v2.c
+          # 的 per-SLIM-port mixer controls），裸 slim\d+ 会把它们压成同一个
+          # rsl_xxx 导致重定义；slimbus_ 也必须原样保留，所以要求数字 >= 25。
+          pat_slim = re.compile(r'\bslim(2[5-9]|3[0-9][a-z]?)_')
+          pat_rsl = re.compile(r'\brsl(2[5-9]|3[0-9][a-z]?)_')
           inc_pat = re.compile(r'(#\s*include\s*")([^"]+)(")')
           def _fix_inc(m):
               return m.group(1) + pat_susfs.sub('rsy_', pat_ksu.sub('rsx_', m.group(2))) + m.group(3)
@@ -2642,7 +2648,7 @@ jobs:
               s2 = pat_susfs.sub('rsy_', s2)
               s2 = pat_bakasu.sub('rsz_', s2)
               s2 = pat_fake.sub('rsv_status', s2)
-              s2 = pat_slim.sub('rsl_', s2)
+              s2 = pat_slim.sub(r'rsl\1_', s2)
               for idx, l in enumerate(lits):
                   s2 = s2.replace('\x00%d\x00' % idx, l)
               # 【slim10 v2 关键修正】#include "..." 的路径是引号字面量，
@@ -2714,14 +2720,14 @@ jobs:
                       b = s2.count('rsy_') - s.count('rsy_')
                       c = s2.count('rsz_') - s.count('rsz_')
                       d = s2.count('rsv_status') - s.count('rsv_status')
-                      e = s2.count('rsl_') - s.count('rsl_')
+                      e = len(pat_rsl.findall(s2)) - len(pat_rsl.findall(s))
                       s = s2
                   else:
                       s, a = pat_ksu.subn('rsx_', s)
                       s, b = pat_susfs.subn('rsy_', s)
                       s, c = pat_bakasu.subn('rsz_', s)
                       s, d = pat_fake.subn('rsv_status', s)
-                      s, e = pat_slim.subn('rsl_', s)
+                      s, e = pat_slim.subn(r'rsl\1_', s)
                   if a or b or c or d or e:
                       open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
                       n_f += 1; n_k += a; n_s += b; n_b += c; n_d += d; n_l += e
