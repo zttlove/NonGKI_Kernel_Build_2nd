@@ -3193,20 +3193,21 @@ jobs:
           if rel == -1:
               sys.exit('::error::anchor2 (IOPRIO_WHO_USER branch) not found after ioprio_get')
           case_off = fn_off + rel
-          branch = s[case_off:case_off + 1200]
           if window.count(case_anchor) != 1:
               sys.exit('::error::anchor2 (IOPRIO_WHO_USER branch in ioprio_get) hits=%d - NOT applied' % window.count(case_anchor))
           m = re.search(r'int (ret|retval) = -ESRCH;', window)
           if not m:
               sys.exit('::error::cannot find return variable (int ret/retval = -ESRCH) in ioprio_get window')
           var = m.group(1)
-          # 落点："<var> = user->ioprio;" 之前（get_user 命中后、赋值前）。
-          # 用 break 退出 switch——与紧随其后的原生 break 同路，不依赖锁类型
-          # 或 out_unlock 标签（slim37 已改写过本文件，锁形态不可假设）。
-          mm = re.search(r'([ \t]*)%s = user->ioprio;' % var, branch)
-          if not mm:
-              sys.exit('::error::cannot find "%s = user->ioprio;" in WHO_USER branch. Branch dump:\n%s' % (var, branch))
-          indent = mm.group(1)
+          # 落点：case 行之后、分支体第一句之前。
+          # 实证（首轮失败 dump）：本树 WHO_USER 分支是 for_each_process_thread
+          # 遍历写法，没有 "ret = user->ioprio;"，因此锚定分支头部而非赋值行。
+          # 用 break 退出 switch——分支内原生就有 break 出口（if (!user) break;），
+          # 外层 rcu_read_unlock() 是 switch 之后的公共路径，与锁形态无关。
+          mi = re.search(r'([ \t]*)\S', s[case_off + len(case_anchor):case_off + len(case_anchor) + 200])
+          if not mi:
+              sys.exit('::error::cannot determine indent of first statement in WHO_USER branch')
+          indent = mi.group(1)
           insert = (
               indent + '/* slim42: masked uid answers -EINVAL (absent-user semantics,\n'
               + indent + ' * same as get_user() returning NULL for a dead uid) */\n'
@@ -3215,10 +3216,10 @@ jobs:
               + indent + '\tbreak;\n'
               + indent + '}\n'
           )
-          pos = case_off + mm.start()
+          pos = case_off + len(case_anchor)
           s = s[:pos] + insert + s[pos:]
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
-          print('ioprio_get WHO_USER uid mask inserted before "%s = user->ioprio" (marker slim42_uid_masked)' % var)
+          print('ioprio_get WHO_USER uid mask inserted at branch head (%s=-EINVAL, break; marker slim42_uid_masked)' % var)
           PYEOF
           # marker 放在 extern 行注释里，落盘后用内容断言
           grep -q 'slim42_uid_masked(who)' block/ioprio.c \
