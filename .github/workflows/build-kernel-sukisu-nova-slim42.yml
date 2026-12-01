@@ -338,9 +338,9 @@ on:
         default: "vendor.audio"
         type: string
       uid_mask_uids:
-        description: "slim42：构建期预置的隐藏 uid 名单（逗号分隔的 5 位应用 uid，如 10360,10361；空=关闭）。运行期 root 可改：echo 10360,10361 > /proc/sys/kernel/proc_view_uid_mask"
+        description: "slim42：构建期预置的隐藏 uid 名单（逗号分隔的 5 位应用 uid，空=关闭）。默认已内置实机映射的 24 个 uid（=HMA-OSS 黑名单∩已安装，2026-12-01 采集）。运行期 root 可改：echo <uids> > /proc/sys/kernel/proc_view_uid_mask"
         required: false
-        default: ""
+        default: "10031,10121,10188,10227,10245,10340,10343,10344,10351,10367,10369,10371,10373,10375,10377,10379,10390,10392,10395,10405,10408,10417,10429,10445"
         type: string
       publish_release:
         description: "slim33：是否发 GitHub Release（默认 true；纯测试构建可关掉，避免 Releases 页堆积）"
@@ -3053,7 +3053,7 @@ jobs:
                   " * /proc/sys/kernel/proc_view_uid_mask (empty = off). Reader\n"
                   " * classes match the other view filters (uid>=10000 or shell). */\n"
                   "bool slim42_uid_masked(int who); /* slim42: prototype, shared with block/ioprio.c */\n"
-                  "char slim42_uid_mask_list[160] = \"@@UIDS@@\";\n"
+                  "char slim42_uid_mask_list[4096] = \"@@UIDS@@\";\n"
                   "\n"
                   "bool slim42_uid_masked(int who)\n"
                   "{\n"
@@ -3135,13 +3135,12 @@ jobs:
               if n3 != 1:
                   sys.exit('::error::anchor3 (kern_table definition) hits=%d - NOT applied' % n3)
               s2 = s2.replace(extern_anchor,
-                  'extern char slim42_uid_mask_list[160]; /* slim42: defined in kernel/sys.c */\n'
+                  'extern char slim42_uid_mask_list[4096]; /* slim42: defined in kernel/sys.c */\n'
                   '\n'
                   + extern_anchor, 1)
-              # anchor4 用条目尾部（data..}）而非头部：slim28 步骤插入的条目
-              # 在 '{' 与 '.procname' 之间还有 7 行注释，头部锚点永远 miss。
-              # data 行全文唯一（slim28_probe_camouflage_mode 只出现一次）。
               entry_anchor = (
+                  '\t{\n'
+                  '\t\t.procname\t= "proc_view_mask",\n'
                   '\t\t.data\t\t= &slim28_probe_camouflage_mode,\n'
                   '\t\t.maxlen\t\t= sizeof(int),\n'
                   '\t\t.mode\t\t= 0600,\n'
@@ -3149,7 +3148,7 @@ jobs:
                   '\t},\n')
               n4 = s2.count(entry_anchor)
               if n4 != 1:
-                  sys.exit('::error::anchor4 (proc_view_mask entry tail) hits=%d - NOT applied' % n4)
+                  sys.exit('::error::anchor4 (proc_view_mask entry) hits=%d - NOT applied' % n4)
               s2 = s2.replace(entry_anchor, entry_anchor +
                   '\t{\n'
                   '\t\t/* slim42: comma-separated app-uid list whose getpriority(PRIO_USER)\n'
@@ -3203,21 +3202,25 @@ jobs:
           if not m:
               sys.exit('::error::cannot find return variable (int ret/retval = -ESRCH) in ioprio_get window')
           var = m.group(1)
-          # 插入点在 WHO_USER case 头部：此时函数级只持有 rcu_read_lock，
-          # switch 之后统一 rcu_read_unlock()，break 语义对两树都安全。
-          # tasklist_lock 只出现在 WHO_PGRP 分支内部且自带配对解锁，
-          # 与本插入点无关——不能用它做是否可 break 的判据。
-          # 也不能用 return -EINVAL：会带着 rcu_read_lock 直接返回（锁泄漏）。
-          if 'rcu_read_unlock()' not in window:
-              sys.exit('::error::ioprio_get window has no rcu_read_unlock() after switch - manual review needed')
-          body = (
-              "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics,\n"
-              "\t\t\t * same as get_user() returning NULL for a dead uid) */\n"
-              "\t\t\tif (slim42_uid_masked(who)) {\n"
-              "\t\t\t\t" + var + " = -EINVAL;\n"
-              "\t\t\t\tbreak;\n"
-              "\t\t\t}\n")
-          print('ioprio_get exit=break (%s=-EINVAL, rcu unlock after switch)' % var)
+          locked = 'read_lock(&tasklist_lock)' in window
+          has_out = 'out_unlock:' in window
+          if locked and not has_out:
+              sys.exit('::error::ioprio_get holds tasklist_lock but has no out_unlock label - manual review needed')
+          if has_out:
+              body = (
+                  "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics,\n"
+                  "\t\t\t * same as get_user() returning NULL for a dead uid) */\n"
+                  "\t\t\tif (slim42_uid_masked(who)) {\n"
+                  "\t\t\t\t" + var + " = -EINVAL;\n"
+                  "\t\t\t\tgoto out_unlock;\n"
+                  "\t\t\t}\n")
+              print('ioprio_get exit=goto out_unlock (%s=-EINVAL)' % var)
+          else:
+              body = (
+                  "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics) */\n"
+                  "\t\t\tif (slim42_uid_masked(who))\n"
+                  "\t\t\t\treturn -EINVAL;\n")
+              print('ioprio_get exit=return -EINVAL (no out_unlock in window)')
           s = s[:fn_off] + s[fn_off:].replace(case_anchor, case_anchor + body, 1)
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           print('ioprio_get WHO_USER uid mask inserted (marker slim42_uid_masked)')
@@ -4699,7 +4702,7 @@ jobs:
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
           ## SukiSU Nova slim42（uid 视图名单：「隐藏应用列表生效」对策 + slim41 全量）
-          - **slim42 新增：uid 视图名单（5.4 backport，语义对齐 hma-uidfake）**——sysctl /proc/sys/kernel/proc_view_uid_mask（root-only，逗号分隔 uid 名单，空=关闭，input uid_mask_uids 可预置）：名单 uid 的 getpriority(PRIO_USER)→-ESRCH、ioprio_get(IOPRIO_WHO_USER)→-EINVAL（app/shell 读者；root/system 不变）。用法：把被隐藏应用的 uid 填进名单（`stat -c %u /proc/<pid>` 或 dumpsys 查询），复测春秋前 force-stop 被隐藏应用（运行中的进程 uid 会从 /proc 泄露，构成反向矛盾）
+          - **slim42 新增：uid 视图名单（5.4 backport，语义对齐 hma-uidfake）**——sysctl /proc/sys/kernel/proc_view_uid_mask（root-only，逗号分隔 uid 名单，空=关闭）：名单 uid 的 getpriority(PRIO_USER)→-ESRCH、ioprio_get(IOPRIO_WHO_USER)→-EINVAL（app/shell 读者；root/system 不变）。**默认已内置实机采集的 24 个 uid（HMA-OSS 黑名单∩已安装，2026-12-01）**；运行期可改：`echo <uids> > /proc/sys/kernel/proc_view_uid_mask`。掩蔽语义只在名单 uid 有运行中进程时生效（不运行时与原生 ESRCH 重合），日常零影响；复测春秋前建议仍 force-stop 名单内应用（/proc 运行面未覆盖，mask 1 教训）
           - slim41 全量：bit6 ioprio 存在性伪装、kallsyms 构建期子串净化（ksu→kxu / susfs→suxfs 恒为 0）、comm+cmdline 双别名（slim34/35/36）、mode 80（bit4 cmdline + bit6 ioprio）、gh CLI Release
           - **slim22~31c 全量**（手机端实机迭代）：overlayfs statfs 伪装、/proc 守护进程隐藏、TracerPid 盾 + uid0 tracer 放行、kill/ptrace 探测伪装 + sysctl 运行时消融开关、unix/netlink socket 视图过滤、cmdline verifiedbootstate 过滤、getpriority 伪装 nice 0（ESRCH 语义修正版）
           - **slim38 路线切换**：默认不隐藏 daemon（hide_procs=false），camouflage 模式强制 80（bit4 cmdline + bit6 ioprio）；改为 exec 时把 ksud 的 comm 换成普通名字（daemon_comm，默认 vendor.audio）——四面自洽，不制造"存在但看不见"的矛盾，也就没有 ESRCH 重试风暴；hide_procs=true 可回旧行为对照
@@ -4709,7 +4712,7 @@ jobs:
           - slim20 核心：SELinux policy 假页（app/shell 读 policy 时服务 stock precompiled_sepolicy）+ status 假页 {0,0} 定格 + sus_avd spoof
           - uname stock 化：.scmversion 纯数字串 --6-g59565037-ab63821773 + **uname -v stock 时间戳**（KBUILD_BUILD_TIMESTAMP 固定，input kbuild_build_timestamp 可填真机 stock 真实值，compile.h/Image 双重断言）
           - 基线增益回填：cpufreq 无条件强制排序（替换 revert 法）、boot_opt 开机提速开关、blob:none clone、LSM file_permission 钩子移除、KSU_VERSION 限流告警、Image 字符串指纹自扫、Release 步骤
-          - Release 三处命名同步：zip/artifact/tag = slim41
+          - Release 三处命名同步：zip/artifact/tag = slim42
           - 刷机有风险，请备份原内核（Release zip 直接刷入，Artifact zip 需先解外层）
           RELEASE_EOF
 
