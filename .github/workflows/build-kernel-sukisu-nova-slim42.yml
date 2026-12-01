@@ -3138,9 +3138,10 @@ jobs:
                   'extern char slim42_uid_mask_list[160]; /* slim42: defined in kernel/sys.c */\n'
                   '\n'
                   + extern_anchor, 1)
+              # anchor4 用条目尾部（data..}）而非头部：slim28 步骤插入的条目
+              # 在 '{' 与 '.procname' 之间还有 7 行注释，头部锚点永远 miss。
+              # data 行全文唯一（slim28_probe_camouflage_mode 只出现一次）。
               entry_anchor = (
-                  '\t{\n'
-                  '\t\t.procname\t= "proc_view_mask",\n'
                   '\t\t.data\t\t= &slim28_probe_camouflage_mode,\n'
                   '\t\t.maxlen\t\t= sizeof(int),\n'
                   '\t\t.mode\t\t= 0600,\n'
@@ -3148,7 +3149,7 @@ jobs:
                   '\t},\n')
               n4 = s2.count(entry_anchor)
               if n4 != 1:
-                  sys.exit('::error::anchor4 (proc_view_mask entry) hits=%d - NOT applied' % n4)
+                  sys.exit('::error::anchor4 (proc_view_mask entry tail) hits=%d - NOT applied' % n4)
               s2 = s2.replace(entry_anchor, entry_anchor +
                   '\t{\n'
                   '\t\t/* slim42: comma-separated app-uid list whose getpriority(PRIO_USER)\n'
@@ -3202,25 +3203,21 @@ jobs:
           if not m:
               sys.exit('::error::cannot find return variable (int ret/retval = -ESRCH) in ioprio_get window')
           var = m.group(1)
-          locked = 'read_lock(&tasklist_lock)' in window
-          has_out = 'out_unlock:' in window
-          if locked and not has_out:
-              sys.exit('::error::ioprio_get holds tasklist_lock but has no out_unlock label - manual review needed')
-          if has_out:
-              body = (
-                  "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics,\n"
-                  "\t\t\t * same as get_user() returning NULL for a dead uid) */\n"
-                  "\t\t\tif (slim42_uid_masked(who)) {\n"
-                  "\t\t\t\t" + var + " = -EINVAL;\n"
-                  "\t\t\t\tgoto out_unlock;\n"
-                  "\t\t\t}\n")
-              print('ioprio_get exit=goto out_unlock (%s=-EINVAL)' % var)
-          else:
-              body = (
-                  "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics) */\n"
-                  "\t\t\tif (slim42_uid_masked(who))\n"
-                  "\t\t\t\treturn -EINVAL;\n")
-              print('ioprio_get exit=return -EINVAL (no out_unlock in window)')
+          # 插入点在 WHO_USER case 头部：此时函数级只持有 rcu_read_lock，
+          # switch 之后统一 rcu_read_unlock()，break 语义对两树都安全。
+          # tasklist_lock 只出现在 WHO_PGRP 分支内部且自带配对解锁，
+          # 与本插入点无关——不能用它做是否可 break 的判据。
+          # 也不能用 return -EINVAL：会带着 rcu_read_lock 直接返回（锁泄漏）。
+          if 'rcu_read_unlock()' not in window:
+              sys.exit('::error::ioprio_get window has no rcu_read_unlock() after switch - manual review needed')
+          body = (
+              "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics,\n"
+              "\t\t\t * same as get_user() returning NULL for a dead uid) */\n"
+              "\t\t\tif (slim42_uid_masked(who)) {\n"
+              "\t\t\t\t" + var + " = -EINVAL;\n"
+              "\t\t\t\tbreak;\n"
+              "\t\t\t}\n")
+          print('ioprio_get exit=break (%s=-EINVAL, rcu unlock after switch)' % var)
           s = s[:fn_off] + s[fn_off:].replace(case_anchor, case_anchor + body, 1)
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           print('ioprio_get WHO_USER uid mask inserted (marker slim42_uid_masked)')
