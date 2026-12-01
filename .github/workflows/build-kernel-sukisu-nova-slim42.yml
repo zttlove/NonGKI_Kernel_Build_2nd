@@ -3186,36 +3186,39 @@ jobs:
               + fn_anchor, 1)
           fn_off = s.find(fn_anchor)
           window = s[fn_off:fn_off + 6000]
+          # 分支体：case 行起 1200 字符内（WHO_USER 分支很短；不整窗扫描——
+          # slim37 已改写过本文件，窗口会串进下一个函数的 read_lock，造成误判）
           case_anchor = "\tcase IOPRIO_WHO_USER:\n"
-          n2 = window.count(case_anchor)
-          if n2 != 1:
-              sys.exit('::error::anchor2 (IOPRIO_WHO_USER branch in ioprio_get) hits=%d - NOT applied' % n2)
+          rel = s[fn_off:].find(case_anchor)
+          if rel == -1:
+              sys.exit('::error::anchor2 (IOPRIO_WHO_USER branch) not found after ioprio_get')
+          case_off = fn_off + rel
+          branch = s[case_off:case_off + 1200]
+          if window.count(case_anchor) != 1:
+              sys.exit('::error::anchor2 (IOPRIO_WHO_USER branch in ioprio_get) hits=%d - NOT applied' % window.count(case_anchor))
           m = re.search(r'int (ret|retval) = -ESRCH;', window)
           if not m:
               sys.exit('::error::cannot find return variable (int ret/retval = -ESRCH) in ioprio_get window')
           var = m.group(1)
-          locked = 'read_lock(&tasklist_lock)' in window
-          has_out = 'out_unlock:' in window
-          if locked and not has_out:
-              sys.exit('::error::ioprio_get holds tasklist_lock but has no out_unlock label - manual review needed')
-          if has_out:
-              body = (
-                  "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics,\n"
-                  "\t\t\t * same as get_user() returning NULL for a dead uid) */\n"
-                  "\t\t\tif (slim42_uid_masked(who)) {\n"
-                  "\t\t\t\t" + var + " = -EINVAL;\n"
-                  "\t\t\t\tgoto out_unlock;\n"
-                  "\t\t\t}\n")
-              print('ioprio_get exit=goto out_unlock (%s=-EINVAL)' % var)
-          else:
-              body = (
-                  "\t\t\t/* slim42: masked uid answers -EINVAL (absent-user semantics) */\n"
-                  "\t\t\tif (slim42_uid_masked(who))\n"
-                  "\t\t\t\treturn -EINVAL;\n")
-              print('ioprio_get exit=return -EINVAL (no out_unlock in window)')
-          s = s[:fn_off] + s[fn_off:].replace(case_anchor, case_anchor + body, 1)
+          # 落点："<var> = user->ioprio;" 之前（get_user 命中后、赋值前）。
+          # 用 break 退出 switch——与紧随其后的原生 break 同路，不依赖锁类型
+          # 或 out_unlock 标签（slim37 已改写过本文件，锁形态不可假设）。
+          mm = re.search(r'([ \t]*)%s = user->ioprio;' % var, branch)
+          if not mm:
+              sys.exit('::error::cannot find "%s = user->ioprio;" in WHO_USER branch. Branch dump:\n%s' % (var, branch))
+          indent = mm.group(1)
+          insert = (
+              indent + '/* slim42: masked uid answers -EINVAL (absent-user semantics,\n'
+              + indent + ' * same as get_user() returning NULL for a dead uid) */\n'
+              + indent + 'if (slim42_uid_masked(who)) {\n'
+              + indent + '\t' + var + ' = -EINVAL;\n'
+              + indent + '\tbreak;\n'
+              + indent + '}\n'
+          )
+          pos = case_off + mm.start()
+          s = s[:pos] + insert + s[pos:]
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
-          print('ioprio_get WHO_USER uid mask inserted (marker slim42_uid_masked)')
+          print('ioprio_get WHO_USER uid mask inserted before "%s = user->ioprio" (marker slim42_uid_masked)' % var)
           PYEOF
           # marker 放在 extern 行注释里，落盘后用内容断言
           grep -q 'slim42_uid_masked(who)' block/ioprio.c \
