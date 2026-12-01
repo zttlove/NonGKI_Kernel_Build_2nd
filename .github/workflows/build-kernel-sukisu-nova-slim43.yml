@@ -3223,7 +3223,7 @@ jobs:
           indent = mi.group(1)
           insert = (
               indent + '/* slim43: masked uid answers -ESRCH (native dead-uid semantics:\n'
-              + indent + ' * ret stays -ESRCH when find_user() fails; must match exactly,\n'
+              + indent + ' * ret stays -ESRCH when find_user() fails; must match exactly) */\n'
               + indent + 'if (slim43_uid_masked(who)) {\n'
               + indent + '\t' + var + ' = -ESRCH;\n'
               + indent + '\tbreak;\n'
