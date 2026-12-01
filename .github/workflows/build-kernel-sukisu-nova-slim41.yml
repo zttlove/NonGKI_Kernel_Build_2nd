@@ -3615,7 +3615,21 @@ jobs:
             echo "::error::CONFIG_KSU_SUSFS_ENABLE_LOG must stay off (its pr_info lines are a dmesg fingerprint)"
             exit 1
           fi
-          # 【基线 boot_opt 断言】开关打开时配置必须真的落了（olddefconfig 之后）
+          # 【基线 boot_opt 开机提速开关】配置级改动（无 boot 时序风险），默认关：
+          # - INIT_ON_ALLOC/INIT_ON_FREE：堆清零加固，开机路径开销大头；
+          # - SCHEDSTATS：调度统计常驻开销小但非零，一并关掉；
+          # - DEBUG_INFO/DWARF4：不影响运行，只拖慢 CI 的 vmlinux 链接。
+          # slim41 fix：先关配置、后断言——原顺序断言先跑，olddefconfig 刚把
+          # INIT_ON_ALLOC_DEFAULT_ON 恢复为 y，断言必然失败（exit 1）。
+          if [ "${{ inputs.boot_opt }}" = "true" ]; then
+            scripts/config --file out/.config \
+              --disable INIT_ON_ALLOC_DEFAULT_ON \
+              --disable INIT_ON_FREE_DEFAULT_ON \
+              --disable SCHEDSTATS \
+              --disable DEBUG_INFO \
+              --disable DEBUG_INFO_DWARF4
+          fi
+          # 【基线 boot_opt 断言】开关打开时配置必须真的落了（在上面的 disable 之后）
           if [ "${{ inputs.boot_opt }}" = "true" ]; then
             ! grep -q '^CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y' out/.config \
               || { echo "::error::boot_opt requested but INIT_ON_ALLOC_DEFAULT_ON still on"; exit 1; }
@@ -3626,18 +3640,6 @@ jobs:
             || { echo "::error::CONFIG_KPROBES not enabled - avc_spoof would silently fail"; exit 1; }
           grep -q '^CONFIG_KPM=y' out/.config \
             && { echo "::error::CONFIG_KPM should stay off"; exit 1; } || true
-          # 【基线 boot_opt 开机提速开关】配置级改动（无 boot 时序风险），默认关：
-          # - INIT_ON_ALLOC/INIT_ON_FREE：堆清零加固，开机路径开销大头；
-          # - SCHEDSTATS：调度统计常驻开销小但非零，一并关掉；
-          # - DEBUG_INFO/DWARF4：不影响运行，只拖慢 CI 的 vmlinux 链接。
-          if [ "${{ inputs.boot_opt }}" = "true" ]; then
-            scripts/config --file out/.config \
-              --disable INIT_ON_ALLOC_DEFAULT_ON \
-              --disable INIT_ON_FREE_DEFAULT_ON \
-              --disable SCHEDSTATS \
-              --disable DEBUG_INFO \
-              --disable DEBUG_INFO_DWARF4
-          fi
 
       - name: Sanitize /proc/config.gz embedding (slim12)
         working-directory: kernel
