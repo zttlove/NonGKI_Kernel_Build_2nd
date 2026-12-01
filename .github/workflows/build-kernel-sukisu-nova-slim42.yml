@@ -3138,18 +3138,10 @@ jobs:
                   'extern char slim42_uid_mask_list[4096]; /* slim42: defined in kernel/sys.c */\n'
                   '\n'
                   + extern_anchor, 1)
-              entry_anchor = (
-                  '\t{\n'
-                  '\t\t.procname\t= "proc_view_mask",\n'
-                  '\t\t.data\t\t= &slim28_probe_camouflage_mode,\n'
-                  '\t\t.maxlen\t\t= sizeof(int),\n'
-                  '\t\t.mode\t\t= 0600,\n'
-                  '\t\t.proc_handler\t= proc_dointvec,\n'
-                  '\t},\n')
-              n4 = s2.count(entry_anchor)
-              if n4 != 1:
-                  sys.exit('::error::anchor4 (proc_view_mask entry) hits=%d - NOT applied' % n4)
-              s2 = s2.replace(entry_anchor, entry_anchor +
+              # slim42 条目直接插在 kern_table 表头之后。不锚定 proc_view_mask 条目：
+              # slim41 手机端改名该条目时，空白/字段顺序与补丁模板未必逐字一致，
+              # exact-match 会 hits=0（2026-12-01 CI 失败根因）。sysctl 条目顺序无关。
+              s2 = s2.replace(extern_anchor, extern_anchor +
                   '\t{\n'
                   '\t\t/* slim42: comma-separated app-uid list whose getpriority(PRIO_USER)\n'
                   '\t\t * and ioprio_get(IOPRIO_WHO_USER) answer as if the uid were absent\n'
