@@ -4445,6 +4445,10 @@ jobs:
         # 消掉 Node20 弃用告警，也少一个第三方 action。
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # slim41 fix: checkout 用了 path: kernel，工作区根目录不是 git 仓库，
+          # gh 会尝试用 git remote 反查仓库归属而报
+          # "fatal: not a git repository"。GH_REPO 显式指定归属，四个 gh 子命令全部生效。
+          GH_REPO: ${{ github.repository }}
           TAG: slim41_${{ github.run_number }}
         run: |
           set -euo pipefail
