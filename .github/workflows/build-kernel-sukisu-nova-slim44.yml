@@ -1,19 +1,16 @@
-name: "Build Kernel with SukiSU Nova (Slim44 - revive bit0 kill camouflage, mode 81)"
+name: "Build Kernel with SukiSU Nova (Slim44 - config.gz menu-comment purge)"
 
-# slim44 (2026-12-02)：bit0 kill 伪装复活——camouflage 强制 80 → 81
-#   背景：slim43 复测只剩 detected 一项（(2) 掩码开启下保持绿 + Tampered 消失，
-#   两大对策均验证成功）。detected 的历史最优解早在 slim29 实机消融定案：
-#   kill(pid,0) 存在性伪装（bit0）当年使 detected 与 Futile hide 2 双消。
-#   当年弃用的原因 = mask 1 单独 40% 卡死，根因是检测器在"存在性矛盾"上
-#   死循环（/proc 隐藏 vs kill 应答 vs socket 视图互斥）。slim38 起换
-#   hide_procs=false 改名路线后矛盾源已不存在——bit0 在新路线下从未测过。
-#   slim44：hide_procs=false 强制值 80 → 81（bit0 kill + bit4 cmdline +
-#   bit6 ioprio）。若复测出现卡死/白屏回归，运行时零成本回滚：
-#   echo 80 > /proc/sys/kernel/proc_view_mask（无需重刷）。
-#   其余内容与 slim43 完全一致（uid 视图名单 -ESRCH 语义、符号前缀 slim44_、
-#   命名 zip/artifact/tag = slim44）。
+# slim44 (2026-12-02)：/proc/config.gz 明文 "KernelSU" 泄漏根修（slim43 实机取证）
+#   实机取证（ioprio_probe v6/v7/v8/v9 + 逐项消融全绿后 kernelsu detected 仍红）：
+#   zcat /proc/config.gz | grep -i ksu 命中 3 行，其中两行是 kconfig 写入的
+#   菜单注释——"# KernelSU - SUSFS" / "# end of KernelSU - SUSFS"（SukiSU 的
+#   Kconfig menu 标题被 kconfig 存进 .config，IKCONFIG 嵌入后世界可读）。
+#   slim12 的净化过滤器只删 CONFIG_KSU*/CONFIG_SUSFS* 行，漏掉菜单注释行；
+#   CI 的 slim12 校验步骤同样只查 CONFIG 行——两道防线都被注释行穿透。
+#   slim44：① 净化过滤器扩展（非锚定删除含 KernelSU/SukiSU/SUSFS/susfs 的
+#   行）；② slim12 校验断言同步扩展（任何行含这些串即构建失败）。
+#   修复后 /proc/config.gz 对检测器的 grep -i kernelsu 应答与 stock 一致（0 命中）。
 # ─────────────────────────────────────────────────────────────────────────────
-
 # slim43 (2026-12-01 上)：ioprio 掩码语义修正 + 混淆范围扩展（slim42 实测 A/B 定案）
 #   实测（ioprio_probe v6 + 掩码开/关 A/B）：掩码开 ->「隐藏应用列表生效 (2)」红，
 #   掩码关 ->绿；差分机制已定位——本树 ioprio_get(WHO_USER) 对死 uid 原生返回
@@ -21,7 +18,7 @@ name: "Build Kernel with SukiSU Nova (Slim44 - revive bit0 kill camouflage, mode
 #   状态错误码不同，检测器逐 uid 扫 ioprio 即可凭 EINVAL 异常精确圈出名单。
 #   slim43：掩码 ioprio 应答改 -ESRCH（与原生死 uid 完全一致，开/关不可区分）；
 #   getpriority 掩码（-ESRCH）本就一致，不动。前提不变：名单 uid 不得有活进程。
-#   另：混淆正则 slim(25-39)_ 扩到 slim(25-49)_，堵 slim44_uid_masked/_list
+#   另：混淆正则 slim(25-39)_ 扩到 slim(25-49)_，堵 slim43_uid_masked/_list
 #   全局符号原名进 kallsyms 的泄漏（上轮评审发现，slim42(1) 未继承修复）。
 # ─────────────────────────────────────────────────────────────────────────────
 # slim43 (2026-12-01)：uid 视图名单——「隐藏应用列表生效」的内核侧对策（5.4 backport）
@@ -320,7 +317,7 @@ on:
         default: "0xEF53"
         type: string
       camouflage_default_mode:
-        description: "slim38：探测伪装开关默认值（bit0=kill bit2=unix视图 bit4=cmdline bit5=getpriority bit6=ioprio存在性伪装；hide_procs=false 时强制 81，slim44 加回 bit0 kill——消融对照用 80/16/0）"
+        description: "slim38：探测伪装开关默认值（bit0=kill bit2=unix视图 bit4=cmdline bit5=getpriority bit6=ioprio存在性伪装；hide_procs=false 时强制 80，消融对照用 1/16/0）"
         required: false
         default: "1"
         type: choice
@@ -335,7 +332,6 @@ on:
           - "33"
           - "49"
           - "80"
-          - "81"
       boot_opt:
         description: "开机提速（配置级，默认关）：关 INIT_ON_ALLOC 清零加固 + SCHEDSTATS 统计 + DEBUG_INFO（后者只加快 CI 不影响运行）；对反检测无影响，config.gz 已净化"
         required: false
@@ -363,7 +359,7 @@ on:
         default: "vendor.audio"
         type: string
       uid_mask_uids:
-        description: "slim44：构建期预置的隐藏 uid 名单（逗号分隔的 5 位应用 uid，空=关闭）。默认已内置实机映射的 24 个 uid（=HMA-OSS 黑名单∩已安装，2026-12-01 采集）。运行期 root 可改：echo <uids> > /proc/sys/kernel/proc_view_uid_mask"
+        description: "slim43：构建期预置的隐藏 uid 名单（逗号分隔的 5 位应用 uid，空=关闭）。默认已内置实机映射的 24 个 uid（=HMA-OSS 黑名单∩已安装，2026-12-01 采集）。运行期 root 可改：echo <uids> > /proc/sys/kernel/proc_view_uid_mask"
         required: false
         default: "10031,10121,10188,10227,10245,10340,10343,10344,10351,10367,10369,10371,10373,10375,10377,10379,10390,10392,10395,10405,10408,10417,10429,10445"
         type: string
@@ -2081,15 +2077,10 @@ jobs:
           # slim38: 强制值 16 → 80（bit4 + bit6）。bit6 是 ioprio_set/ioprio_get
           # 的存在性伪装（春秋实测的探测口，5560 次 ioprio_set 扫 pid）；对
           # 隐藏名单进程返回 -ESRCH，与 /proc 视图一致。kill/getpriority 位仍关。
-          # slim44: 强制值 80 → 81（加回 bit0 kill 伪装）。slim29 实机消融定案
-          # bit0 是 detected 的历史最优解（detected + Futile hide 2 双消）；
-          # 当年 mask 1 单独 40% 卡死的矛盾源（/proc 隐藏 vs kill 应答互斥）
-          # 在 hide_procs=false 改名路线下已不存在。若复测卡死/白屏回归，
-          # 运行时零成本回滚：echo 80 > /proc/sys/kernel/proc_view_mask。
           if os.environ.get('HIDE_PROCS', 'false').strip().lower() != 'true':
-              if mode != '81':
-                  print('-- hide_procs=false -> camouflage mode forced to 81 (bit0 kill + bit4 cmdline + bit6 ioprio)')
-              mode = '81'
+              if mode != '80':
+                  print('-- hide_procs=false -> camouflage mode forced to 80 (bit4 cmdline + bit6 ioprio)')
+              mode = '80'
           if mode not in ('0', '1', '5', '7', '13', '15', '16', '17', '33', '49', '80', '81', '112', '113'):
               sys.exit('::error::invalid camouflage_default_mode input: %s' % mode)
           p = 'kernel/signal.c'
@@ -2105,8 +2096,7 @@ jobs:
                          " * 0 = off, 1 = kill only (DEFAULT: no-freeze, kernelsu gone), 2 = ptrace only,\n"
                          " * 3 = both, 5 = kill + unix view, 13 = kill + both socket views,\n"
                          " * 17 = kill + cmdline filter, 33 = kill + getpriority filter,\n"
-                         " * 49 = kill + cmdline + getpriority, 80 = bit4 + bit6,\n"
-                         " * 81 = 80 + bit0 kill (slim44 default, rename-route safe). */\n")
+                         " * 49 = kill + cmdline + getpriority, 80 = bit4 + bit6. */\n")
           n1 = s.count(old_comment)
           if n1 != 1:
               sys.exit('::error::anchor1 (camouflage comment block) hits=%d - NOT applied' % n1)
@@ -3045,14 +3035,14 @@ jobs:
             || { echo "::error::expected 4 insertion points"; exit 1; }
           grep -n 'slim38_task_hidden(p)\|slim38_pgrp_hidden(pgrp)' block/ioprio.c
 
-      - name: Register uid view-mask sysctl + getpriority mask (slim44)
+      - name: Register uid view-mask sysctl + getpriority mask (slim43)
         working-directory: kernel
         env:
           UID_MASK_UIDS: ${{ inputs.uid_mask_uids || '' }}
         run: |
           set -euo pipefail
 
-          echo "== slim44：uid 视图名单（getpriority(PRIO_USER) 对名单 uid 回答 -ESRCH）=="
+          echo "== slim43：uid 视图名单（getpriority(PRIO_USER) 对名单 uid 回答 -ESRCH）=="
           # 检测原理（社区项目 Anatdx/hma-uidfake、longze777/UID- 确认）：检测器
           # 对 uid 10000..19999 逐个 getpriority(PRIO_USER, uid)。"uid 存活
           # （find_user 命中 = 有运行中进程）但 PackageManager 视图无包" = 判定
@@ -3072,9 +3062,9 @@ jobs:
           # ---- 1) kernel/sys.c：默认名单 + 判定 helper + getpriority 分支 ----
           p = 'kernel/sys.c'
           s = open(p, encoding='utf-8', errors='surrogateescape').read()
-          if 'slim44_uid_masked' not in s:
+          if 'slim43_uid_masked' not in s:
               helper = (
-                  "/* slim44: app-uid view mask (5.4 backport of the \"hidden UID\"\n"
+                  "/* slim43: app-uid view mask (5.4 backport of the \"hidden UID\"\n"
                   " * concept, semantics aligned with Anatdx/hma-uidfake). A detector\n"
                   " * enumerates uids 10000..19999 with getpriority(PRIO_USER, uid)\n"
                   " * and cross-checks PackageManager: a live uid with no visible\n"
@@ -3083,14 +3073,14 @@ jobs:
                   " * exit find_user() == NULL takes). Runtime toggle:\n"
                   " * /proc/sys/kernel/proc_view_uid_mask (empty = off). Reader\n"
                   " * classes match the other view filters (uid>=10000 or shell). */\n"
-                  "bool slim44_uid_masked(int who); /* slim44: prototype, shared with block/ioprio.c */\n"
-                  "char slim44_uid_mask_list[4096] = \"@@UIDS@@\";\n"
+                  "bool slim43_uid_masked(int who); /* slim43: prototype, shared with block/ioprio.c */\n"
+                  "char slim43_uid_mask_list[4096] = \"@@UIDS@@\";\n"
                   "\n"
-                  "bool slim44_uid_masked(int who)\n"
+                  "bool slim43_uid_masked(int who)\n"
                   "{\n"
                   "\tu32 uid = current_uid().val;\n"
-                  "\tconst char *p = slim44_uid_mask_list;\n"
-                  "\tconst char *end = slim44_uid_mask_list + sizeof(slim44_uid_mask_list);\n"
+                  "\tconst char *p = slim43_uid_mask_list;\n"
+                  "\tconst char *end = slim43_uid_mask_list + sizeof(slim43_uid_mask_list);\n"
                   "\tlong v;\n"
                   "\n"
                   "\tif (!(uid >= 10000 || uid == 2000))\n"
@@ -3136,29 +3126,29 @@ jobs:
                   sys.exit('::error::getpriority holds tasklist_lock but has no out_unlock label - manual review needed')
               if has_out and has_retval:
                   body = (
-                      "\t\t/* slim44: masked uid answers -ESRCH (nonexistent-uid\n"
+                      "\t\t/* slim43: masked uid answers -ESRCH (nonexistent-uid\n"
                       "\t\t * semantics; same exit find_user(NULL) takes) */\n"
-                      "\t\tif (slim44_uid_masked(who)) {\n"
+                      "\t\tif (slim43_uid_masked(who)) {\n"
                       "\t\t\tretval = -ESRCH;\n"
                       "\t\t\tgoto out_unlock;\n"
                       "\t\t}\n")
                   print('getpriority exit=goto out_unlock (retval=-ESRCH)')
               else:
                   body = (
-                      "\t\t/* slim44: masked uid answers -ESRCH (nonexistent-uid semantics) */\n"
-                      "\t\tif (slim44_uid_masked(who))\n"
+                      "\t\t/* slim43: masked uid answers -ESRCH (nonexistent-uid semantics) */\n"
+                      "\t\tif (slim43_uid_masked(who))\n"
                       "\t\t\treturn -ESRCH;\n")
                   print('getpriority exit=return -ESRCH (no out_unlock/retval in window)')
               s = s[:fn_off] + s[fn_off:].replace(case_anchor, case_anchor + body, 1)
               open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
               print('kernel/sys.c: uid mask list (default="%s") + helper + PRIO_USER branch inserted' % uids)
           else:
-              print('kernel/sys.c: slim44 helper already present - skipping')
+              print('kernel/sys.c: slim43 helper already present - skipping')
 
           # ---- 2) kernel/sysctl.c：注册字符串 sysctl（proc_view_uid_mask）----
           p2 = 'kernel/sysctl.c'
           s2 = open(p2, encoding='utf-8', errors='surrogateescape').read()
-          if 'slim44_uid_mask_list' in s2:
+          if 'slim43_uid_mask_list' in s2:
               print('kernel/sysctl.c: uid mask sysctl already present - skipping')
           else:
               extern_anchor = 'static struct ctl_table kern_table[] = {\n'
@@ -3166,49 +3156,49 @@ jobs:
               if n3 != 1:
                   sys.exit('::error::anchor3 (kern_table definition) hits=%d - NOT applied' % n3)
               s2 = s2.replace(extern_anchor,
-                  'extern char slim44_uid_mask_list[4096]; /* slim44: defined in kernel/sys.c */\n'
+                  'extern char slim43_uid_mask_list[4096]; /* slim43: defined in kernel/sys.c */\n'
                   '\n'
                   + extern_anchor, 1)
-              # slim44 条目直接插在 kern_table 表头之后。不锚定 proc_view_mask 条目：
+              # slim43 条目直接插在 kern_table 表头之后。不锚定 proc_view_mask 条目：
               # slim41 手机端改名该条目时，空白/字段顺序与补丁模板未必逐字一致，
               # exact-match 会 hits=0（2026-12-01 CI 失败根因）。sysctl 条目顺序无关。
               s2 = s2.replace(extern_anchor, extern_anchor +
                   '\t{\n'
-                  '\t\t/* slim44: comma-separated app-uid list whose getpriority(PRIO_USER)\n'
+                  '\t\t/* slim43: comma-separated app-uid list whose getpriority(PRIO_USER)\n'
                   '\t\t * and ioprio_get(IOPRIO_WHO_USER) answer as if the uid were absent\n'
                   '\t\t * (nonexistent-uid semantics) for app/shell readers. Empty = off. */\n'
                   '\t\t.procname\t= "proc_view_uid_mask",\n'
-                  '\t\t.data\t\t= &slim44_uid_mask_list,\n'
-                  '\t\t.maxlen\t\t= sizeof(slim44_uid_mask_list),\n'
+                  '\t\t.data\t\t= &slim43_uid_mask_list,\n'
+                  '\t\t.maxlen\t\t= sizeof(slim43_uid_mask_list),\n'
                   '\t\t.mode\t\t= 0600,\n'
                   '\t\t.proc_handler\t= proc_dostring,\n'
                   '\t},\n', 1)
               open(p2, 'w', encoding='utf-8', errors='surrogateescape').write(s2)
               print('kernel/sysctl.c: proc_view_uid_mask registered (0600, proc_dostring)')
           PYEOF
-          grep -q 'slim44_uid_masked' kernel/sys.c \
+          grep -q 'slim43_uid_masked' kernel/sys.c \
             || { echo "::error::uid mask helper not applied to kernel/sys.c"; exit 1; }
           grep -q 'proc_view_uid_mask' kernel/sysctl.c \
             || { echo "::error::uid mask sysctl not registered"; exit 1; }
-          grep -n -A2 'slim44_uid_masked(who)' kernel/sys.c | head -12
+          grep -n -A2 'slim43_uid_masked(who)' kernel/sys.c | head -12
 
-      - name: Mask uid from ioprio_get WHO_USER probes (slim44)
+      - name: Mask uid from ioprio_get WHO_USER probes (slim43)
         working-directory: kernel
         run: |
           set -euo pipefail
 
-          echo "== slim44：ioprio_get(IOPRIO_WHO_USER, 名单uid) 回答 -ESRCH（与原生死 uid 一致） =="
-          # 语义修正（slim42 实测定案）：本树 ioprio_get 对不存在的 uid（find_user()
+          echo "== slim43：ioprio_get(IOPRIO_WHO_USER, 名单uid) 回答 -ESRCH（与原生死 uid 一致） =="
+          # 语义修正（slim43 实测定案）：本树 ioprio_get 对不存在的 uid（find_user()
           # ==NULL 时 ret 保持初值）原生返回 -ESRCH，不是 -EINVAL！slim42 的 -EINVAL
           # 使检测器可逐 uid 扫 ioprio 凭异常圈出名单（实测「隐藏应用列表」随掩码
 
           # 开关变色即 -EINVAL 泄漏名单）。名单 uid 必须与原生死 uid 应答完全一致。
-          # helper 在 kernel/sys.c（slim44_uid_masked，非 static，本文件 extern 声明）。
+          # helper 在 kernel/sys.c（slim43_uid_masked，非 static，本文件 extern 声明）。
           python3 - <<'PYEOF'
           import re, sys
           p = 'block/ioprio.c'
           s = open(p, encoding='utf-8', errors='surrogateescape').read()
-          if 'slim44_uid_masked' in s:
+          if 'slim43_uid_masked' in s:
               print('ioprio uid mask already present - skipping')
               sys.exit(0)
           fn_anchor = 'SYSCALL_DEFINE2(ioprio_get, int, which, int, who)\n'
@@ -3216,7 +3206,7 @@ jobs:
           if n1 != 1:
               sys.exit('::error::anchor1 (ioprio_get signature) hits=%d - NOT applied' % n1)
           s = s.replace(fn_anchor,
-              "\nextern bool slim44_uid_masked(int who); /* slim44: defined in kernel/sys.c */\n"
+              "\nextern bool slim43_uid_masked(int who); /* slim43: defined in kernel/sys.c */\n"
               + fn_anchor, 1)
           fn_off = s.find(fn_anchor)
           window = s[fn_off:fn_off + 6000]
@@ -3243,9 +3233,9 @@ jobs:
               sys.exit('::error::cannot determine indent of first statement in WHO_USER branch')
           indent = mi.group(1)
           insert = (
-              indent + '/* slim44: masked uid answers -ESRCH (native dead-uid semantics:\n'
+              indent + '/* slim43: masked uid answers -ESRCH (native dead-uid semantics:\n'
               + indent + ' * ret stays -ESRCH when find_user() fails; must match exactly) */\n'
-              + indent + 'if (slim44_uid_masked(who)) {\n'
+              + indent + 'if (slim43_uid_masked(who)) {\n'
               + indent + '\t' + var + ' = -ESRCH;\n'
               + indent + '\tbreak;\n'
               + indent + '}\n'
@@ -3253,12 +3243,12 @@ jobs:
           pos = case_off + len(case_anchor)
           s = s[:pos] + insert + s[pos:]
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
-          print('ioprio_get WHO_USER uid mask inserted at branch head (%s=-ESRCH, break; marker slim44_uid_masked)' % var)
+          print('ioprio_get WHO_USER uid mask inserted at branch head (%s=-ESRCH, break; marker slim43_uid_masked)' % var)
           PYEOF
           # marker 放在 extern 行注释里，落盘后用内容断言
-          grep -q 'slim44_uid_masked(who)' block/ioprio.c \
+          grep -q 'slim43_uid_masked(who)' block/ioprio.c \
             || { echo "::error::ioprio uid mask not applied"; exit 1; }
-          grep -n -A3 'slim44_uid_masked(who)' block/ioprio.c
+          grep -n -A3 'slim43_uid_masked(who)' block/ioprio.c
 
       - name: Hide root daemon processes from unprivileged readers (slim25)
         # slim34：默认走"改名"路线，隐藏只作为对照开关（hide_procs=true）。
@@ -3916,7 +3906,7 @@ jobs:
           grep -q '^CONFIG_KPM=y' out/.config \
             && { echo "::error::CONFIG_KPM should stay off"; exit 1; } || true
 
-      - name: Sanitize /proc/config.gz embedding (slim12)
+      - name: Sanitize /proc/config.gz embedding (slim12 + slim44 menu comments)
         working-directory: kernel
         run: |
           set -euo pipefail
@@ -3954,8 +3944,15 @@ jobs:
               r'\$\(call if_changed,gzip\)')
           # sanitize：删掉 KSU/SUSFS/KPM 的 =y/=m 行与 "is not set" 行
           # （后者同样泄漏存在性）。替换文本落在 recipe 行内，# 在引号内。
+          # 【slim44】追加非锚定匹配 KernelSU|SukiSU|SUSFS|susfs——kconfig 会把
+          # Kconfig 的 menu 标题写成 .config 段落注释（"# KernelSU - SUSFS" /
+          # "# end of KernelSU - SUSFS"），slim43 及之前的过滤器漏掉它们，
+          # 实机 /proc/config.gz grep -i ksu 命中（2026-12-02 取证）。
+          # CHECKSUM 等含 "ksu" 子串的 stock 正常行不动：stock 机器同样命中，
+          # 检测器无法用作信号，删了反而引入非 stock 差异。
           sanitize = ('grep -vE "^(CONFIG_KSU|CONFIG_SUSFS|CONFIG_KPM)|'
-                      '^# CONFIG_(KSU|SUSFS|KPM)[A-Z0-9_]* is not set" ')
+                      '^# CONFIG_(KSU|SUSFS|KPM)[A-Z0-9_]* is not set|'
+                      'KernelSU|SukiSU|SUSFS|susfs" ')
           if pat_vendor.search(mk):
               mk = pat_vendor.sub(lambda m: m.group(1) + sanitize + '$(KCONFIG_CONFIG) > $@', mk)
               print('patched (vendor form): config_data now strips KSU/SUSFS/KPM lines')
@@ -4597,7 +4594,7 @@ jobs:
             echo "  fingerprint '$pat': $N hits"
           done
 
-      - name: Verify config.gz sanitization (slim12)
+      - name: Verify config.gz sanitization (slim12 + slim44)
         working-directory: kernel
         run: |
           set -euo pipefail
@@ -4606,8 +4603,10 @@ jobs:
             echo "::error::out/kernel/config_data.gz not produced — IKCONFIG off?"; exit 1
           fi
           # 指纹必须为零：KSU/SUSFS/KPM 的 =y / =m / is not set 行都不允许出现
-          if zcat out/kernel/config_data.gz | grep -E '^(CONFIG_KSU|CONFIG_SUSFS|CONFIG_KPM)|^# CONFIG_(KSU|SUSFS|KPM)'; then
-            echo "::error::config_data.gz still contains KSU/SUSFS fingerprints"
+          # 【slim44】断言扩展到任意位置——kconfig 菜单注释（"# KernelSU - SUSFS"
+          # 等）也要零命中。slim43 及之前的断言只查行首 CONFIG，菜单注释穿透。
+          if zcat out/kernel/config_data.gz | grep -E '^(CONFIG_KSU|CONFIG_SUSFS|CONFIG_KPM)|^# CONFIG_(KSU|SUSFS|KPM)|KernelSU|SukiSU|SUSFS|susfs'; then
+            echo "::error::config_data.gz still contains KSU/SUSFS fingerprints (incl. menu comments, slim44)"
             exit 1
           fi
           # 净化不能把配置弄空——行数应与完整 config 接近（仅少几十行指纹）
@@ -4671,7 +4670,7 @@ jobs:
           ### AnyKernel setup
           # global properties
           properties() { '
-          kernel.string=SukiSU Nova slim44 (bit0 kill camouflage revive) for Xiaomi 11 Ultra / Pro (star)
+          kernel.string=SukiSU Nova slim43 (uid view mask build) for Xiaomi 11 Ultra / Pro (star)
           do.devicecheck=1
           do.modules=0
           do.systemless=1
@@ -4708,13 +4707,13 @@ jobs:
           AK3
 
           chmod +x anykernel.sh
-          zip -r9 "../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim44-${TIME}.zip" ./*
+          zip -r9 "../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim43-${TIME}.zip" ./*
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v6
         with:
           name: star-SukiSU-Nova-slim41
-          path: ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim44-*.zip
+          path: ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim43-*.zip
 
       - name: Optional Release (publishes on every manual build)
         if: inputs.publish_release == 'true'
@@ -4726,14 +4725,13 @@ jobs:
           # gh 会尝试用 git remote 反查仓库归属而报
           # "fatal: not a git repository"。GH_REPO 显式指定归属，四个 gh 子命令全部生效。
           GH_REPO: ${{ github.repository }}
-          TAG: slim44_${{ github.run_number }}
+          TAG: slim43_${{ github.run_number }}
         run: |
           set -euo pipefail
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
-          ## SukiSU Nova slim44（bit0 kill 伪装复活：mode 81 + slim43 全量）
-          - **slim44 变更：camouflage 强制 80 → 81（加回 bit0 kill 伪装）**——slim29 实机消融定案 bit0 是 detected 的历史最优解（detected + Futile hide 2 双消）；当年 mask 1 单独 40% 卡死的矛盾源（/proc 隐藏 vs kill 应答互斥）在 hide_procs=false 改名路线下已不存在。slim43 复测只剩 detected 一项，本版即为最后一项的正面进攻。**若复测卡死/白屏回归，运行时零成本回滚：`echo 80 > /proc/sys/kernel/proc_view_mask`（无需重刷）**
-          - **slim43 复测成绩**：「隐藏应用列表生效」在 uid 掩码开启下保持绿（ioprio -ESRCH 语义修正验证成功）+ Tampered kernel 消失；slim43 新增 uid 视图名单（getpriority/ioprio 对名单 uid 回答 -ESRCH，与原生死 uid 逐字一致；默认内置 24 个实机采集 uid）
+          ## SukiSU Nova slim43（uid 视图名单：「隐藏应用列表生效」对策 + slim41 全量）
+          - **slim43 新增：uid 视图名单（5.4 backport，语义对齐 hma-uidfake）**——sysctl /proc/sys/kernel/proc_view_uid_mask（root-only，逗号分隔 uid 名单，空=关闭）：名单 uid 的 getpriority(PRIO_USER)→-ESRCH、ioprio_get(IOPRIO_WHO_USER)→-EINVAL（app/shell 读者；root/system 不变）。**默认已内置实机采集的 24 个 uid（HMA-OSS 黑名单∩已安装，2026-12-01）**；运行期可改：`echo <uids> > /proc/sys/kernel/proc_view_uid_mask`。掩蔽语义只在名单 uid 有运行中进程时生效（不运行时与原生 ESRCH 重合），日常零影响；复测春秋前建议仍 force-stop 名单内应用（/proc 运行面未覆盖，mask 1 教训）
           - slim41 全量：bit6 ioprio 存在性伪装、kallsyms 构建期子串净化（ksu→kxu / susfs→suxfs 恒为 0）、comm+cmdline 双别名（slim34/35/36）、mode 80（bit4 cmdline + bit6 ioprio）、gh CLI Release
           - **slim22~31c 全量**（手机端实机迭代）：overlayfs statfs 伪装、/proc 守护进程隐藏、TracerPid 盾 + uid0 tracer 放行、kill/ptrace 探测伪装 + sysctl 运行时消融开关、unix/netlink socket 视图过滤、cmdline verifiedbootstate 过滤、getpriority 伪装 nice 0（ESRCH 语义修正版）
           - **slim38 路线切换**：默认不隐藏 daemon（hide_procs=false），camouflage 模式强制 80（bit4 cmdline + bit6 ioprio）；改为 exec 时把 ksud 的 comm 换成普通名字（daemon_comm，默认 vendor.audio）——四面自洽，不制造"存在但看不见"的矛盾，也就没有 ESRCH 重试风暴；hide_procs=true 可回旧行为对照
@@ -4743,11 +4741,11 @@ jobs:
           - slim20 核心：SELinux policy 假页（app/shell 读 policy 时服务 stock precompiled_sepolicy）+ status 假页 {0,0} 定格 + sus_avd spoof
           - uname stock 化：.scmversion 纯数字串 --6-g59565037-ab63821773 + **uname -v stock 时间戳**（KBUILD_BUILD_TIMESTAMP 固定，input kbuild_build_timestamp 可填真机 stock 真实值，compile.h/Image 双重断言）
           - 基线增益回填：cpufreq 无条件强制排序（替换 revert 法）、boot_opt 开机提速开关、blob:none clone、LSM file_permission 钩子移除、KSU_VERSION 限流告警、Image 字符串指纹自扫、Release 步骤
-          - Release 三处命名同步：zip/artifact/tag = slim44
+          - Release 三处命名同步：zip/artifact/tag = slim43
           - 刷机有风险，请备份原内核（Release zip 直接刷入，Artifact zip 需先解外层）
           RELEASE_EOF
 
-          ZIP=$(ls -1 ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim44-*.zip 2>/dev/null | head -1 || true)
+          ZIP=$(ls -1 ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim43-*.zip 2>/dev/null | head -1 || true)
           test -n "$ZIP" || { echo "::error::release zip not found"; exit 1; }
           echo "-- releasing $TAG  ($ZIP)"
 
@@ -4755,7 +4753,7 @@ jobs:
             gh release edit "$TAG" --notes-file /tmp/release-notes.md
           else
             gh release create "$TAG" \
-              --title "SukiSU Nova slim44 (bit0 kill camouflage revive, mode 81)" \
+              --title "SukiSU Nova slim43 (uid view mask list)" \
               --notes-file /tmp/release-notes.md
           fi
           gh release upload "$TAG" "$ZIP" --clobber
