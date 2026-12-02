@@ -14,9 +14,10 @@ name: "Build Kernel with SukiSU Nova (Slim46 - config.gz menu-comment purge)"
 #   注释行穿透。slim46：
 #     ① slim12 净化过滤器扩展：非锚定删除任何含 KernelSU/kernelsu/SukiSU/
 #        sukisu/SUSFS/susfs 子串的行（大小写两态覆盖）；
-#     ② slim12 校验断言同步扩展：净化后配置对 grep -iE
-#        'ksu|kernelsu|sukisu|susfs' 必须零命中（镜像检测器的裸 grep 行为），
-#        任何行含这些串即构建失败。
+#     ② slim12 校验断言同步扩展：净化后配置对 grep -iwE
+#        'ksu|kernelsu|sukisu|susfs' 必须零命中（-w 词边界——裸 -i 会误伤
+#        stock 无辜行 CHECKSUM 里的 "ksu" 子串），任何行含这些独立词即
+#        构建失败。
 #   修复后 /proc/config.gz 对检测器的 grep -i kernelsu 应答与 stock 一致（0 命中）。
 # ─────────────────────────────────────────────────────────────────────────────
 # slim45 (2026-12-02)：statx syscall 时序对称化——detected 的对症主攻
@@ -4765,12 +4766,17 @@ jobs:
             echo "::error::config_data.gz still contains KSU/SUSFS fingerprints"
             exit 1
           fi
-          # slim46：镜像检测器行为——非锚定大小写不敏感 grep。手机端 slim44
-          # 取证：Kconfig 菜单注释 "# KernelSU - SUSFS" 曾穿透旧锚定断言
-          # （grep -i ksu 3 命中中 2 行是菜单注释）。净化后任何行含
-          # ksu/kernelsu/sukisu/susfs（不区分大小写）即构建失败。
-          if zcat out/kernel/config_data.gz | grep -iE 'ksu|kernelsu|sukisu|susfs'; then
-            echo "::error::config_data.gz still contains KernelSU/SUSFS substring or menu-comment fingerprints (slim46)"
+          # slim46：镜像检测器行为——非锚定大小写不敏感 grep，但加 -w 词边界。
+          # 手机端 slim44 取证：Kconfig 菜单注释 "# KernelSU - SUSFS" 曾穿透
+          # 旧锚定断言。教训（本轮构建实证）：裸 grep -i ksu 会命中 stock
+          # 无辜行 "# CONFIG_MEDIATEK_GT_TARGET_CHECKSUM is not set"
+          # （CHEC KSU M 子串，与 slim38 kallsyms 的 127 条 chksum 噪声同源）
+          # ——CHECKSUM 里的 KSU 两侧均为字母不构成词边界，-w 排除之；
+          # 而菜单注释里 KernelSU/SUSFS 是空格包围的独立词，-w 照样命中。
+          # 若未来还有别的 -w 噪声行：那是 stock 自带内容，保留（对齐 stock），
+          # 只把该词加进排除，不得扩净化过滤器去删 stock 行。
+          if zcat out/kernel/config_data.gz | grep -iwE 'ksu|kernelsu|sukisu|susfs'; then
+            echo "::error::config_data.gz still contains KernelSU/SUSFS word-boundary fingerprints (slim46)"
             exit 1
           fi
           # 净化不能把配置弄空——行数应与完整 config 接近（仅少几十行指纹）
@@ -4895,7 +4901,7 @@ jobs:
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
           ## SukiSU Nova slim46（config.gz 菜单注释清除 + slim45 statx 时序对称化全量）
-          - **slim46 核心变更：/proc/config.gz 明文 "KernelSU" 泄漏根修**（合并手机端 slim44，实机取证）——`zcat /proc/config.gz | grep -i ksu` 命中 3 行，其中 2 行是 Kconfig 写入 .config 的菜单注释 "# KernelSU - SUSFS" / "# end of KernelSU - SUSFS"（IKCONFIG 嵌入后非 root 可读）；slim12 的锚定过滤器与校验断言都被注释行穿透。本版 ① 净化过滤器扩展为非锚定删除任何含 KernelSU/kernelsu/SukiSU/sukisu/SUSFS/susfs 子串的行；② 校验断言同步扩展：净化后配置对 `grep -iE 'ksu|kernelsu|sukisu|susfs'` 必须零命中，否则构建失败。修复后 /proc/config.gz 应答与 stock 一致（0 命中）
+          - **slim46 核心变更：/proc/config.gz 明文 "KernelSU" 泄漏根修**（合并手机端 slim44，实机取证）——`zcat /proc/config.gz | grep -i ksu` 命中 3 行，其中 2 行是 Kconfig 写入 .config 的菜单注释 "# KernelSU - SUSFS" / "# end of KernelSU - SUSFS"（IKCONFIG 嵌入后非 root 可读）；slim12 的锚定过滤器与校验断言都被注释行穿透。本版 ① 净化过滤器扩展为非锚定删除任何含 KernelSU/kernelsu/SukiSU/sukisu/SUSFS/susfs 子串的行；② 校验断言同步扩展：净化后配置对 `grep -iwE 'ksu|kernelsu|sukisu|susfs'`（词边界）必须零命中，否则构建失败（裸 -i 会误伤 stock 行 CHECKSUM 里的 ksu 子串，已实证修正）。修复后 /proc/config.gz 应答与 stock 一致（0 命中）
           - **slim45 核心变更：statx 时序对称化（树侧 manual hook 镜像）**——春秋 4.6.4 detected 详情页官方判据 = "根据当前设备的运行时行为识别 KernelSU 特征"（社区定案：多次测量 newfstatat : statx 总耗时比值 > 1.2 判定存在）。SukiSU builtin 的 hook 是树侧 manual hook（fs/stat.c newfstatat 调用体内直接调 ksu_handle_stat，static_branch 门控），statx 无对应调用 → 税差暴露。本版把 newfstatat 的 hook 语句逐字镜像进 statx 系统调用体（vfs_statx 之前，flag→flags 适配）→ 税相同语义相同，statx 视图同步获得 su 路径过滤 → 比值回归 ~1.0。KernelSU 官方 CI 已修此问题，SukiSU builtin 未跟进，本版为 builtin 侧等价实现。刷入后可用 chunqiu-timing-audit.sh 实测比值验证
           - **slim45 回退 slim44 bit0 实验**：camouflage 强制 81 → 80——detected 判据是"行为快慢"（时序）而非"存在与否"，bit0 维度不对症且背负 40% 假死案底。bit0 代码仍在内核，运行时 `echo 81 > /proc/sys/kernel/proc_view_mask` 可随时做消融对照
           - **slim43/44 复测成绩**：「隐藏应用列表生效」在 uid 掩码开启下保持绿（ioprio -ESRCH 语义修正验证成功）+ Tampered kernel 消失；uid 视图名单（getpriority/ioprio 对名单 uid 回答 -ESRCH，与原生死 uid 逐字一致；默认内置 24 个实机采集 uid）
