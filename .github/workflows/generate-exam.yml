@@ -1,20 +1,25 @@
 name: 2026秋广开集中考试预考编排
-
 on:
-  # 允许你在 GitHub 页面上手动点击按钮触发
   workflow_dispatch:
 
 jobs:
   build-schedule:
-    runs-on: ubuntu-latest
+    # 1. 显式指定稳定的 Ubuntu 版本，避免 latest 带来的不确定性
+    runs-on: ubuntu-22.04
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
+      # 2. 清理可能导致冲突的旧版 Python 缓存
+      - name: 清理 Python 缓存
+        run: rm -rf /opt/hostedtoolcache/Python
+
       - name: 设置 Python 环境
-        uses: actions/setup-python@v4
+        # 3. 使用更新的 v5 版本，提高兼容性
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.9'
+          # 4. 尝试使用更稳定的 Python 版本，如 '3.10' 或 '3.11'
+          python-version: '3.10'
 
       - name: 安装依赖库
         run: pip install xlwt
