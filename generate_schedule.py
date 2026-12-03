@@ -3,6 +3,7 @@ import xlwt
 
 POINT = "鹤山开放大学第一考点"
 SLOTS = ["10:00-11:00", "11:30-12:30", "14:00-15:00", "15:30-16:30"]
+MAX_PER_SLOT = 30
 
 # (学号, 姓名, 证件号, 教学点, 科目数)
 students = [
@@ -56,16 +57,32 @@ headers = ["学号","姓名","证件号","所属教学点",
            "预约考点1","预约时段1","预约考点2","预约时段2",
            "预约考点3","预约时段3","预约考点4","预约时段4"]
 
+# 记录每个时段已排人数
+slot_counts = [0, 0, 0, 0]
 rows = []
-# 按照轮转算法分配时段
+
 for idx, (xh, xm, zjh, jxd, n) in enumerate(students):
-    start = idx % 4
     row = [xh, xm, zjh, jxd]
-    for k in range(4):
-        if k < n:
-            row += [POINT, SLOTS[(start + k) % 4]]
-        else:
+    student_used_slots = []  # 记录该学生当前已占用的时段索引，防止同一时段重复
+
+    for k in range(n):
+        assigned = False
+        # 按时间段顺序（10:00 -> 11:30 -> 14:00 -> 15:30）依次尝试
+        for slot_idx in range(4):
+            # 如果该时段未满30人，且该学生在这个时段还没排过
+            if slot_counts[slot_idx] < MAX_PER_SLOT and slot_idx not in student_used_slots:
+                row += [POINT, SLOTS[slot_idx]]
+                slot_counts[slot_idx] += 1
+                student_used_slots.append(slot_idx)
+                assigned = True
+                break
+        if not assigned:
+            # 理论上不会走到这里，因为4个时段容量足够
             row += ["", ""]
+            
+    # 如果科目不足4个，留空
+    for _ in range(4 - n):
+        row += ["", ""]
     rows.append(row)
 
 # 生成 xls
@@ -82,4 +99,10 @@ for r, row in enumerate(rows, start=1):
         ws.write(r, c, v, style)
 
 wb.save("导入预考模板(7)_已编排.xls")
+
 print("生成成功！共处理", len(students), "名学生。")
+print(f"各时段人数统计：")
+print(f"10:00-11:00 : {slot_counts[0]}人")
+print(f"11:30-12:30 : {slot_counts[1]}人")
+print(f"14:00-15:00 : {slot_counts[2]}人")
+print(f"15:30-16:30 : {slot_counts[3]}人")
