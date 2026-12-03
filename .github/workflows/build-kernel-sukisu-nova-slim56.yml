@@ -2071,67 +2071,71 @@ jobs:
           #   3) 活 policydb 含 SukiSU rules.c 注入的 ksu（permissive）/ksu_file
           #      （allow domain ksu_file:* ALL）→ tcontext=ksu_file 解析成功返回
           #      决策；stock 对未知 type 一律 -EINVAL——「查询成功」即泄漏。
-          # 对策：slim54 名单封口同样下沉到原生 string_to_context_struct
-          # （security_context_to_sid_core 底层、access/context/create/relabel/
-          # setprocattr 全部字符串解析汇聚点）：uid>=10000 调用者按名拒绝，
-          # 与 stock「type 不存在」语义逐字一致——与 selinux_hide 开关状态
-          # 无关。uid<10000（ksud/init/zygote/root）不受影响；正常 app 永不
-          # 解析名单内 type，无误伤。
+          # 布局事实（slim19 副本为 heredoc 顶格追加在文件末尾，原生函数用 tab
+          # 缩进、位于文件前部）：
+          #   - 原生 string_to_context_struct 的 type 查找块（tab 前缀）全文件唯一；
+          #   - slim54 helper（slim54_ksu_type_hidden，static）定义在文件末尾追加
+          #     块内（#ifdef CONFIG_KSU_SUSFS），位于原生函数之后——原生函数调用
+          #     它必须先有前置声明（static 前置声明，与后文 static 定义 linkage
+          #     一致，且一并 #ifdef 门控，SUSFS 关闭时零影响）。
           SVC="security/selinux/ss/services.c"
           test -f "$SVC" || { echo "::error::services.c not found"; exit 1; }
-          test -f fs/susfs.c && grep -q 'slim54_ksu_type_hidden' "$SVC" \
+          grep -q 'slim54_ksu_type_hidden' "$SVC" \
             || { echo "::error::slim54 seal not present - run order broken"; exit 1; }
           python3 - "$SVC" <<'SLIM56NATIVE_EOF'
           import sys
           p = sys.argv[1]
           s = open(p, encoding='utf-8', errors='surrogateescape').read()
+          if 'slim56_native_parse_seal' in s:
+              print('slim56 native parse seal already present - skipping')
+              sys.exit(0)
 
+          # 锚点1：原生函数定义头（唯一；susfs 副本叫 susfs_string_to_context_struct）
+          fn_anchor = 'static int string_to_context_struct(struct policydb *pol,'
+          if s.count(fn_anchor) != 1:
+              sys.exit('::error::native fn anchor hits=%d' % s.count(fn_anchor))
+          fwd = (
+              '#ifdef CONFIG_KSU_SUSFS\n'
+              '/* slim56_native_parse_seal: forward decl - the slim54 KSU type-name\n'
+              ' * seal helper is defined in the susfs backport block at the end of\n'
+              ' * this file; the native parse path below references it so that\n'
+              ' * unprivileged avc-oracle probes stay stock-shaped (-EINVAL)\n'
+              ' * regardless of the SukiSU selinux_hide switch state. */\n'
+              'static bool slim54_ksu_type_hidden(const char *name);\n'
+              '#endif\n'
+              '\n'
+          )
+          s = s.replace(fn_anchor, fwd + fn_anchor, 1)
+
+          # 锚点2：原生函数体内 type 查找块（tab 前缀，全文件唯一）——其后插封口
           block = (
               '\ttypdatum = hashtab_search(pol->p_types.table, scontextp);\n'
               '\tif (!typdatum || typdatum->attribute)\n'
               '\t\tgoto out;\n'
           )
-          total = s.count(block)
-          if total != 2:
-              sys.exit('::error::type-lookup block hits=%d (expected 2: native + susfs copy)' % total)
-
-          # susfs 版（slim54 已封）紧随 susfs_is_sus_type_rcu；原生版后面没有。
-          needle = 'susfs_is_sus_type_rcu'
-          seal = (
-              block +
-              '\t/* slim56: same seal as slim54, but on the NATIVE parse path -\n'
-              '\t * the susfs filtered path is gated by ksu_selinux_hide_running\n'
-              '\t * (SukiSU selinux_hide feature, default off) and was being\n'
-              '\t * bypassed entirely; stock answers -EINVAL to unknown types. */\n'
+          n = s.count(block)
+          if n != 1:
+              sys.exit('::error::native type-lookup block hits=%d (expected 1: susfs copy is flush-left)' % n)
+          seal = block + (
+              '#ifdef CONFIG_KSU_SUSFS\n'
+              '\t/* slim56_native_parse_seal: same name-list seal as slim54, but on\n'
+              '\t * the NATIVE parse path - the susfs filtered path is gated by\n'
+              '\t * ksu_selinux_hide_running (SukiSU selinux_hide feature, default\n'
+              '\t * off) and was being bypassed entirely; stock answers -EINVAL for\n'
+              '\t * unknown types, so must we. */\n'
               '\tif (slim54_ksu_type_hidden(scontextp))\n'
               '\t\tgoto out;\n'
+              '#endif\n'
           )
-          # 逐个出现位置判断：其后 160 字节内含 susfs 标记 → susfs 版跳过
-          out, pos, replaced = [], 0, 0
-          while True:
-              i = s.find(block, pos)
-              if i < 0:
-                  out.append(s[pos:])
-                  break
-              out.append(s[pos:i])
-              window = s[i:i + len(block) + 160]
-              if needle in window or 'slim54_ksu_type_hidden' in window:
-                  out.append(block)          # susfs 版原样保留
-              else:
-                  out.append(seal)           # 原生版封口
-                  replaced += 1
-              pos = i + len(block)
-          if replaced != 1:
-              sys.exit('::error::native block replaced=%d (expected 1)' % replaced)
-          s = ''.join(out)
+          s = s.replace(block, seal, 1)
 
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           print('services.c: slim56 native parse-path seal applied')
           SLIM56NATIVE_EOF
-          N=$(grep -c 'slim54_ksu_type_hidden(scontextp)' "$SVC")
-          [ "$N" = "2" ] || { echo "::error::seal call-site count=$N (expected 2: slim54 susfs + slim56 native)"; exit 1; }
-          M=$(grep -c 'slim56' "$SVC")
-          [ "$M" -ge 1 ] || { echo "::error::slim56 marker missing"; exit 1; }
+          N=$(grep -c 'slim56_native_parse_seal' "$SVC")
+          [ "$N" = "2" ] || { echo "::error::slim56 marker count=$N (expected 2: fwd decl + call site)"; exit 1; }
+          C=$(grep -c 'slim54_ksu_type_hidden(scontextp)' "$SVC")
+          [ "$C" = "2" ] || { echo "::error::slim54 seal call-sites=$C (expected 2: susfs copy + native)"; exit 1; }
           echo "-- slim56: native string_to_context_struct now answers stock -EINVAL for KSU types (uid>=10000) regardless of selinux_hide switch"
 
       - name: Patch SELinux status.c (stock-shape guard, slim5/6)
