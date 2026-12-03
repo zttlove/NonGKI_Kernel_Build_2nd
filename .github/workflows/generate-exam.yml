@@ -1,0 +1,29 @@
+name: 2026秋广开集中考试预考编排
+
+on:
+  # 允许你在 GitHub 页面上手动点击按钮触发
+  workflow_dispatch:
+
+jobs:
+  build-schedule:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 设置 Python 环境
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+
+      - name: 安装依赖库
+        run: pip install xlwt
+
+      - name: 运行脚本生成 Excel
+        run: python generate_schedule.py
+
+      - name: 将生成的 xls 作为附件上传
+        uses: actions/upload-artifact@v4
+        with:
+          name: 预考编排结果
+          path: 导入预考模板(7)_已编排.xls
