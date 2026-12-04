@@ -5832,9 +5832,14 @@ jobs:
 
           ### AnyKernel setup
           # global properties
+          # slim57 run#6 修复（不改号，slim42/46 先例）：do.devicecheck=0 —— TWRP 刷入
+          # 报 "Updater ended with ERROR: 1" 的真凶：TWRP 环境（本机 A12 时代老 TWRP）
+          # getprop 取不到/取错 ro.product.device，devicecheck=1 校验失败
+          # abort("Unsupported Device!")；管理器刷入走 BOOTMODE=true 环境有真实 props
+          # 故历来不受影响。2026-11-24 已在 bakasu-modern 线实证（v5），slim 线当时漏改。
           properties() { '
           kernel.string=SukiSU Nova slim57 (entry-node avc-oracle seal + su-chain restore + reboot-oracle seal + adb-path existence ENOENT + full-channel stat-ino + getdents d_ino normalization + sysctl stealth + statx symmetry + banner unification build) for Xiaomi 11 Ultra / Pro (star)
-          do.devicecheck=1
+          do.devicecheck=0
           do.modules=0
           do.systemless=1
           do.cleanup=1
@@ -5871,6 +5876,16 @@ jobs:
 
           chmod +x anykernel.sh
           zip -r9 "../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim57-${TIME}.zip" ./*
+          # AK3 包结构自检（TWRP 刷机加固回补，2026-11-24 v5 加固项在 slim 线的回归修复）：
+          # update-binary / Image.gz 必在，.git 必无 —— 任一不满足即拒绝出包。
+          AKZIP="../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim57-${TIME}.zip"
+          UB=$(unzip -l "$AKZIP" | grep -c 'META-INF/com/google/android/update-binary' || true)
+          IMGZ=$(unzip -l "$AKZIP" | grep -cE '[ /]Image\.gz' || true)
+          GITN=$(unzip -l "$AKZIP" | grep -c '\.git/' || true)
+          [ "$UB" -ge 1 ] || { echo "::error::AK3 zip missing update-binary"; exit 1; }
+          [ "$IMGZ" -ge 1 ] || { echo "::error::AK3 zip missing Image.gz"; exit 1; }
+          [ "$GITN" = "0" ] || { echo "::error::AK3 zip contains .git entries"; exit 1; }
+          echo "-- AK3 self-check ok: update-binary+Image.gz present, no .git; anykernel.sh devicecheck=0 (TWRP fix v5)"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v6
@@ -5894,6 +5909,7 @@ jobs:
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
           ## SukiSU Nova slim57（avc-oracle 封口改钉 selinuxfs 入口节点 + su 提权链恢复 + slim56 全量）
+          - **slim57 run#6 刷机包修复（不改号，slim42/46 先例）：TWRP 刷入报 "Updater ended with ERROR: 1"**——真凶 = anykernel.sh 的 do.devicecheck=1：TWRP 环境（本机 A12 时代老 TWRP）getprop 取不到/取错 ro.product.device → 设备校验 abort("Unsupported Device!")；管理器刷入走 BOOTMODE=true 有真实 props 故历来不受影响。2026-11-24 已在 bakasu-modern 线实证修复（v5），slim 线当时漏改，本轮回补：do.devicecheck=0 + AK3 包结构自检（update-binary/Image.gz 必在、.git 必无）。**内核二进制与 run#5 完全一致，仅刷机包脚本修复，春秋检测面零变化**
           - **slim57 核心变更：修 slim56 的 su 提权链误伤（首例实机负反馈）**——slim56 刷入后管理器 root 正常（supercall 授权链活着）但 su 提权失败 + 模块页空白（模块页靠 su shell 读 /data/adb/modules，两个症状一个根因 = su 提权链死）：slim56 把名单封口插在原生 string_to_context_struct，该函数服务【全部】字符串解析入口包括 setprocattr——su 提权链在 uid>=10000 阶段的 su-型 context 写入（setexeccon/setcon）命中名单被拦成 -EINVAL。slim54 时代此封口被 ksu_selinux_hide_running（默认 false）整体绕过从未真正跑过，这是它第一次生效也是第一次暴露误伤。对策：①幂等撤销 slim56 原生封口（setprocattr/create/relabel/member 全部入口恢复 stock 放行，su 链复活）；②封口改钉 selinuxfs.c 三个 oracle 专用入口（my_write_access=access 节点、my_write_context=context 节点、sel_write_user=user 节点，均 uid>=10000 写入者 + 定界模式匹配 ":ksu:"/":ksu_file:"/":su:"/":su_file:"/":magisk:"/":magisk_file:" → -EINVAL，定界冒号不误伤 system_app 等合法域名）；③setprocattr 刻意不拦（su 链专用；代价 = setcon 名单 type 从 stock -EINVAL 变 MAC 拒绝 EACCES，理论可探测但春秋实测入口是 access 节点，留 slim58 视实机结果）。**复测预期：su 提权恢复 → 模块页恢复；春秋 detected 面不变（access 节点查询仍 -EINVAL，与开关状态无关）**
           - **slim56 核心变更：avc oracle 封口下沉到原生 string_to_context_struct（detected 真凶实锤修复，与 selinux_hide 开关状态无关；slim57 已将封口点改钉到 selinuxfs 入口节点，本条机制描述保留存档）**——slim55 刷入后仍红的真凶定位：①live/stock policy diff（本机 dump 解析）实证 stock MIUI 原生即有 `allow app_zygote selinuxfs:file { read,write,open,... }`（live 与 stock 逐字一致，非 KSU 注入）→ 春秋探针（app_zygote 域）可直接写 /sys/fs/selinux/access 对活 policydb 发起 avc 查询；②vendor susfs v2.3.0 的 my_write_access/my_write_context 钩子门控 `ksu_selinux_hide_running`（SukiSU Nova feature/selinux_hide.c 布尔，默认 false）→「隐藏 SELinux 修改」未开启时 app 查询直走原生 sel_write_access，slim54 的 susfs 路径封口被整体绕过；③活 policydb 含 SukiSU rules.c 注入的 ksu（permissive）/ksu_file（allow domain ksu_file:* ALL，108 类全覆盖）→ tcontext=ksu_file 解析成功返回决策，stock 对未知 type 一律 -EINVAL——查询成功本身即泄漏
           - **slim55 核心变更：reboot supercall oracle 封口（detected 真凶，源码级实锤）**——本仓库 SukiSU Nova builtin（pin 4bec532）源码实锤：SukiSU_src/kernel/supercall/dispatch.c 的 ksu_handle_sys_reboot（SUSFS 变体）对 reboot(0xDEADBEEF, 0xCAFEBABE, ...) 的 fd 安装路径【无任何 uid/权限检查】——任何 app 一个调用即返回 0 并写入 KSU fd；stock 对非 root reboot() 一律 ns_capable 失败回 -EPERM（builtin SUSFS 变体不存在上游「uid!=0 → return 0」扩展分支，非 root 其他 magic2 落 -EINVAL → orig_flow 本就 stock 一致）。无需 root、无需时序、100% 确定性——与春秋 detected 详情页官方说明「根据当前设备的运行时行为，识别 KernelSU Root 实现的特征，无需授予本应用 Root 权限」逐字吻合；此前 v9 prctl 探针 EINVAL 假干净是因为 BakaSU supercall 走 reboot() 而非 prctl。对策（SukiSU Nova builtin 布局：SukiSU_src/kernel/supercall/dispatch.c，非上游 KernelSU/kernel/supercall.c 单文件）：dispatch.c 的 KSU_INSTALL_MAGIC2 分支加调用方门控——非 root 且非已注册管理器（ksu_manager_uid_authorized）return -EINVAL → kernel/reboot.c orig_flow 走真实 stock ns_capable 路径出 -EPERM（errno 与 fd 副作用双归一，无时序差）；builtin SUSFS 变体不存在上游「uid!=0 → return 0」分支，非 root 其他 magic2 本就落 -EINVAL → orig_flow 无需处理；reboot_gate 默认 true 已在 Integrate 步骤打同款门控，slim55 步骤负责校验并在 reboot_gate=false 时兜底；manager（注册 uid 识别）与 ksud（root）功能不受影响\n          - **slim54 核心变更：avc oracle 封口（detected 对症主攻，依据酷安 草帽hacker 春秋 native check 逆向报告）**——春秋走 libselinux 公开 API（avc oracle），不直接 open policy 文件，"hook 系统调用无法拦截"：ksud sepolicy patch 经 /sys/fs/selinux/load 重载 → 活 policydb 永久含 ksu/ksu_file 注入 type，stock 无此 type → context 字符串解析 -EINVAL；春秋 avc_has_perm(untrusted_app, ksu_file, file, read) 时 KSU 机解析成功返回决策（allow/deny 都算命中），查询成功本身即泄漏。对策：slim19 回移植的公共解析函数 susfs_string_to_context_struct（uid>=10000 的 access/context/setprocattr 全走此点）中 type 名精确匹配 KSU 注入名单（ksu/ksu_file/su/su_file/magisk/magisk_file）→ goto out → -EINVAL，与 stock "type 不存在" 语义逐字一致。root（uid 0）不走 susfs 过滤路径，ksud 用户态 libsepol patch 与 su 域运行时 sid 不受影响；误伤评估：量产 MIUI user build stock policy 不含名单内任意 type，SukiSU 管理器判 root 用 supercall 不依赖 libselinux 查询。刷入后验证（root 终端，等价春秋 app 侧查询语义）：`echo "u:r:untrusted_app:s0 u:r:ksu_file:s0 file read" > /sys/fs/selinux/access` 应写入失败（-EINVAL，与不存在的 foo type 一致）；policy 文件读取面维持 slim20 假页
