@@ -1,18 +1,40 @@
-name: "Build Kernel with SukiSU Nova (Slim59 - oracle seal extended to member/create/relabel nodes, 6-node full coverage)"
+name: "Build Kernel with SukiSU Nova (Slim59 - oracle seal ungated + su-deny forced + create/relabel/member/validatetrans sealed)"
 
-# slim59 (2026-12-04)：oracle 封口扩到 member/create/relabel——6 节点全覆盖
-#   slim58 刷入 detected 仍红。结构性缺口实锤：slim57/58 只封 access/context/
-#   user 三个 oracle 节点，而 selinuxfs 还有 member/relabel/create 三个同族
-#   字符串解析节点——三者同样解析 scontext+tcontext（security_member_sid/
-#   change_sid/transition_sid），live policy 里 ksu_file 解析成功返回决策 vs
-#   stock 必 -EINVAL；stock `allow app_zygote selinuxfs:file {read,write,open}`
-#   对全部节点生效，春秋从这三节点查询即泄漏。修法：targets 扩到 6 函数
-#   （my_write_access/my_write_context/sel_write_user/sel_write_relabel/
-#   sel_write_create/sel_write_member），封口块/helper/断言同款（vendor 实文件
-#   核验：三新目标 decl+def=2 命中、def 过滤后=1，与 sel_write_user 形态一致；
-#   helper 落点仍取全部 def 行 min）。断言 H=4→7（1 def + 6 call sites）。
-#   注：若 slim59 复测仍红且 slim58-oracle-audit.sh 证 D 节全 -EINVAL，则
-#   detected 不走 oracle 面，转下一嫌疑面（判读树见 slim58-oracle-audit.sh）。
+# slim59 (2026-12-04)：v13 探针实机归因——封口 uid 门控是结构性漏洞，_detector 在 uid0
+#   slim58 刷入仍红的最终归因（probe13 root/uid10000 双 pass 实机数据）：
+#   1) uid>=10000 门控 = 封口对检测器完全失效。春秋探针跑在 app_zygote 域，
+#      而 app_zygote 保留 root uid 0（与 untrusted_app 不同）；stock policy
+#      原生授予 app_zygote security: { compute_av, check_context }（本机
+#      stock_policy.bin 解析实证 avd=0x9），即 access/context 两节点在
+#      stock 上对 uid0 的 app_zygote 完全可达。我们所有封口（slim54~58）
+#      都带 uid>=10000 门控 → 检测器的每一条 oracle 查询都原样穿过封口、
+#      由 live policydb 应答 → 全部漏。v13 root pass 实测漏出的 diverge：
+#      shell→su process transition resp=0x10000（stock: 0）、su→shell_exec/
+#      toolbox_exec/servicemanager_prop/system_server(binder)/heapprofd 均
+#      allow（stock: deny/EINVAL）、app_zygote→ksu/ksu_file resp=4/0xffffffff
+#      （stock: -EINVAL）——正是 DirtySepolicy 判据族的全部命中形状。
+#   2) su 型查询需要「决策级伪装」而非「错误级封口」。su type 在 stock 存在
+#      且零 allow 规则（本机 dump 实证 stock 全部 su 规则均 vendor dontaudit），
+#      故 stock 对任何含 su 的 access 查询必答 allowed=0 的决策；而 live 带
+#      KSU/ksud 注入的 su allow 规则。对策：sel_write_access 原生 compute 后、
+#      scnprintf 前插 su 命中块——avd.allowed=0、avd.auditallow=0，保留原生
+#      auditdeny/seqno/flags（stock dontaudit 规则与 live 一致 → auditdeny
+#      逐字相同；seqno=1 双方一致）→ 与 stock 决策逐字一致。
+#   3) 封口面扩展到 create/relabel/member（transaction 节点，char *buf 内核
+#      缓冲同形态）与 validatetrans（__user 缓冲，copy_from_user 有界扫描）：
+#      live-only type（ksu/ksu_file/su_key...）→ -EINVAL（stock 未知 type）；
+#      su 型 validatetrans → -EACCES（stock 无任何 su transition allow 规则，
+#      v13 实测 denied 形态即 EACCES）。
+#   4) 安全性论证（去 uid 门控不破提权链）：su 提权链走 setprocattr（原生
+#      string_to_context_struct，本版不动）；ksud sepolicy patch 走 supercall
+#      直写 policydb（v13 实机 ksud patch 成功即证）；policy load 走 load 节点
+#      （不封）。selinuxfs oracle 六节点无任何 KSU 组件合法写入 → 全调用方
+#      内容封口安全；内核内部 avc_has_perm（shell→su transition 实际执行）
+#      不经过 selinuxfs 节点 → 不受影响。
+#   其余不变：slim58 名单（:su: 不拦错误、live-only 才 -EINVAL）、slim55
+#   reboot gate、slim19/54 susfs、slim56 原生解析封口保持撤销。
+#   复测预期：v13 root pass 的 S2/S5~S9/K1/K2/K7 全部变 stock 形态；K 组
+#   -EINVAL；S 组 allowed=0 决策；C/N 对照组不变。
 
 # slim58 (2026-12-04)：oracle 名单收窄到 live-only type——修「:su: 封口自伤」
 #   slim57 刷入仍红的归因（用本机 policy dump 精确重算 oracle 向量全集）：
@@ -2202,20 +2224,16 @@ jobs:
           [ "$N" = "0" ] || { echo "::error::slim56 marker count=$N after revert (expected 0)"; exit 1; }
           echo "-- slim57: native string_to_context_struct fully restored (setprocattr/su chain stock again)"
 
-      - name: Seal avc-oracle entry nodes (access/context/user/member/create/relabel) for unprivileged writers (slim59)
+      - name: Seal avc-oracle nodes (access/context/user/create/relabel/member/validatetrans) for ALL writers + force su-deny (slim59)
         working-directory: kernel
         run: |
           set -euo pipefail
 
-          echo "== slim59：avc oracle 封口扩到全部 6 个字符串解析节点（uid>=10000）=="
-          # 春秋 avc oracle 主入口是 access 节点（libselinux avc_has_perm）；
-          # context（checkcontext）/user（security_compute_user）为同族探测面。
-          # ★slim59 扩口：member/create/relabel 三节点（security_member_sid/
-          # change_sid/transition_sid）同样解析 scontext+tcontext——live policy
-          # 里 ksu_file 解析成功返回决策 vs stock 必 -EINVAL，stock
-          # `allow app_zygote selinuxfs:file {read,write,open}` 对全部节点生效，
-          # 不封即为泄漏缺口。su 提权链走 setprocattr，不经过这六个节点——
-          # 入口级封口 = oracle 封死且提权链零误伤。
+          echo "== slim59：avc oracle 封口去 uid 门控（检测器=uid0 app_zygote）+ su 决策级 deny + create/relabel/member/validatetrans 扩面 =="
+          # 春秋 avc oracle 只写 selinuxfs 的 access 节点（libselinux
+          # avc_has_perm）；user 节点（security_compute_user）与 context 节点
+          # （checkcontext）是同族字符串探测入口。su 提权链走 setprocattr，
+          # 不经过这三个节点——入口级封口 = oracle 封死且提权链零误伤。
           # vendor 树这三个函数的实际形态（vendor 实文件核验 + 首轮 CI 实证）：
           #   - 三个函数各出现 3 次：前向声明（行尾 ';'）+ write_op[] 数组
           #     引用（"[SEL_ACCESS] = my_write_access,"）+ 函数定义——首轮
@@ -2228,8 +2246,10 @@ jobs:
           #     封口插在函数体最前（门控之前），开关状态无关；
           #   - sel_write_user：原生 5.4 形态，vendor 未改写。
           # 封口 = 函数体第一个 '{' 后插入复合块：内核缓冲有界拷贝（288 字节）
-          # → 定界模式匹配 {":ksu:", ":ksu_file:", ":su:", ":su_file:",
-          # ":magisk:", ":magisk_file:"} → return -EINVAL。
+          # → 定界模式匹配 {":ksu:", ":ksu_file:", ":su_key:", ":su_file:",
+          # ":magisk:", ":magisk_file:"} → return -EINVAL。★slim59：去 uid 门控
+          # （检测器=uid0 app_zygote，v13 实证）；新增 has_su_type helper +
+          # sel_write_access 决策级 su-deny + validatetrans（__user 形态）封口。
           # ★重要：这三个节点是 transaction based IO（nfsd/nfsctl 风格，签名
           # char *buf 无 __user）——事务包装器已 copy_from_user 到内核缓冲，
           # 处理器内 buf 是内核指针，绝不可 strncpy_from_user（对内核指针必
@@ -2241,17 +2261,16 @@ jobs:
           import sys
           p = sys.argv[1]
           s = open(p, encoding='utf-8', errors='surrogateescape').read()
-          if 'slim57_has_ksu_type' in s or 'slim58_has_ksu_type' in s or 'slim59_has_ksu_type' in s:
-              print('slim57/58/59 entry-node seal already present - skipping')
+          if 'slim57_has_ksu_type' in s or 'slim58_has_ksu_type' in s:
+              print('slim57 entry-node seal already present - skipping')
               sys.exit(0)
 
           helper = (
-              '/* slim59: avc-oracle entry-node seal. Chunqiu probes the live\n'
-              ' * policydb by writing KSU-injected type names (ksu/ksu_file/su_key,\n'
-              ' * also su_file/magisk/magisk_file) into the selinuxfs string-parsing\n'
-              ' * nodes (access/context/user/member/create/relabel) via libselinux\n'
-              ' * public API - stock answers -EINVAL because those types do not\n'
-              ' * exist in any stock user-build policy.\n'
+              '/* slim58: avc-oracle entry-node seal. Chunqiu probes the live\n'
+              ' * policydb by writing KSU-injected type names (ksu/ksu_file, also\n'
+              ' * su/su_file/magisk/magisk_file) into the selinuxfs access/context/\n'
+              ' * user nodes via libselinux public API - stock answers -EINVAL\n'
+              ' * because those types do not exist in any stock user-build policy.\n'
               ' * Colon-delimited matching. NOTE: ":su:" is deliberately NOT here -\n'
               ' * the su type EXISTS in stock policy, so blocking it would\n'
               ' * diverge from stock on transition probes (slim58 fix); only\n'
@@ -2259,7 +2278,7 @@ jobs:
               ' * only - never reads; the su\n'
               ' * privilege chain (setprocattr) does not pass through these nodes. */\n'
               '#ifdef CONFIG_KSU_SUSFS\n'
-              'static bool slim59_has_ksu_type(const char *s)\n'
+              'static bool slim58_has_ksu_type(const char *s)\n'
               '{\n'
               'static const char * const pats[] = {\n'
               '":ksu:", ":ksu_file:", ":su_key:", ":su_file:", ":magisk:", ":magisk_file:",\n'
@@ -2269,6 +2288,18 @@ jobs:
               'if (strstr(s, pats[i]))\n'
               'return true;\n'
               'return false;\n'
+              '}\n'
+              '\n'
+              '/* slim59: su type EXISTS in stock policy but with ZERO allow rules\n'
+              ' * (all stock su rules are vendor dontaudit), while the live policydb\n'
+              ' * carries KSU/ksud-injected su allow rules (shell->su transition,\n'
+              ' * su->shell_exec/toolbox_exec/servicemanager_prop/system_server/\n'
+              ' * heapprofd). Access-node queries involving su must answer\n'
+              ' * stock-shaped DENY decisions, not live decisions (sel_write_access);\n'
+              ' * validatetrans involving su always denies on stock (-EACCES). */\n'
+              'static bool slim58_has_su_type(const char *s)\n'
+              '{\n'
+              'return strstr(s, ":su:") != NULL;\n'
               '}\n'
               '#endif\n'
               '\n'
@@ -2280,16 +2311,23 @@ jobs:
               return (
                   '#ifdef CONFIG_KSU_SUSFS\n'
                   + indent + '{\n'
-                  + indent + '\t/* slim59: uid>=10000 writers probing live-only KSU type names get\n'
-                  + indent + '\t * the stock "-EINVAL: unknown type" answer regardless of the\n'
-                  + indent + '\t * selinux_hide switch. buf is a KERNEL buffer copied in by the\n'
-                  + indent + '\t * selinuxfs transaction wrapper (not __user) - scan directly. */\n'
-                  + indent + '\tif (current_uid().val >= 10000 && size > 0) {\n'
+                  + indent + '\t/* slim59: ANY writer probing live-only KSU type names gets the\n'
+                  + indent + '\t * stock "-EINVAL: unknown type" answer. NO uid gate: the Chunqiu\n'
+                  + indent + '\t * probe runs in app_zygote, which retains ROOT uid 0 (stock\n'
+                  + indent + '\t * grants app_zygote security:{compute_av,check_context}, avd=0x9)\n'
+                  + indent + '\t * - the slim58 uid>=10000 gate made the whole seal a no-op for\n'
+                  + indent + '\t * the detector (v13 probe proof). Safe without the gate: the su\n'
+                  + indent + '\t * chain uses setprocattr, ksud uses supercall, policy load uses\n'
+                  + indent + '\t * the load node - none pass through these nodes; kernel-internal\n'
+                  + indent + '\t * avc_has_perm does not either. buf is a KERNEL buffer copied in\n'
+                  + indent + '\t * by the selinuxfs transaction wrapper (not __user) - scan\n'
+                  + indent + '\t * directly. */\n'
+                  + indent + '\tif (size > 0) {\n'
                   + indent + '\t\tchar kbuf[288];\n'
                   + indent + '\t\tsize_t kn = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;\n'
                   + indent + '\t\tmemcpy(kbuf, buf, kn);\n'
                   + indent + '\t\tkbuf[kn] = \'\\0\';\n'
-                  + indent + '\t\tif (slim59_has_ksu_type(kbuf))\n'
+                  + indent + '\t\tif (slim58_has_ksu_type(kbuf))\n'
                   + indent + '\t\t\treturn -EINVAL;\n'
                   + indent + '\t}\n'
                   + indent + '}\n'
@@ -2313,13 +2351,16 @@ jobs:
               return out
 
           targets = ['my_write_access', 'my_write_context', 'sel_write_user',
-                     'sel_write_relabel', 'sel_write_create', 'sel_write_member']
+                     'sel_write_create', 'sel_write_relabel', 'sel_write_member']
+          vt_fn = 'sel_write_validatetrans'
 
-          # Helper must precede EVERY seal call site in FILE ORDER. slim57/58
-          # three defs were my_write_context < my_write_access < sel_write_user
-          # (char offsets 16.7k / 23.8k / 28.6k in the vendor file); slim59 adds
-          # sel_write_relabel/create/member (native 5.4, later in file). Anchor
-          # the helper before the EARLIEST def line across all six targets.
+          # Helper must precede EVERY seal call site in FILE ORDER: the three
+          # definitions are my_write_context < my_write_access < sel_write_user
+          # (char offsets 16.7k / 23.8k / 28.6k in the vendor file). Anchoring
+          # the helper to my_write_access left my_write_context's seal block
+          # (earlier in the file) calling an undeclared function -> implicit
+          # declaration + conflicting types at definition = run #3 hard
+          # compile error. Insert the helper before the EARLIEST def line.
           all_defs = {}
           for fn in targets:
               defs = find_def_line(s, fn)
@@ -2341,16 +2382,81 @@ jobs:
                   sys.exit('::error::%s: brace line has no newline' % fn)
               s = s[:nl + 1] + seal_block('\t') + s[nl + 1:]
 
+          # slim59: validatetrans - native node whose handler takes a __user
+          # buffer (memdup_user_nul inside), so the kernel-pointer memcpy form
+          # is wrong here. Scan a bounded copy via copy_from_user instead:
+          # live-only types -> -EINVAL (stock: unknown type); su -> -EACCES
+          # (stock has no su transition allow rules; v13 measured the denied
+          # form as EACCES).
+          defs = find_def_line(s, vt_fn)
+          if len(defs) != 1:
+              sys.exit('::error::%s definition-line hits=%d - NOT applied' % (vt_fn, len(defs)))
+          ls = defs[0]
+          brace = s.find('{', ls)
+          if brace == -1:
+              sys.exit('::error::%s: no function body brace found' % vt_fn)
+          nl = s.find('\n', brace)
+          vt_block = (
+              '#ifdef CONFIG_KSU_SUSFS\n'
+              '\t{\n'
+              '\t\tif (count > 0) {\n'
+              '\t\t\tchar kbuf[288];\n'
+              '\t\t\tsize_t kn = count < sizeof(kbuf) - 1 ? count : sizeof(kbuf) - 1;\n'
+              '\t\t\tif (!copy_from_user(kbuf, buf, kn)) {\n'
+              '\t\t\t\tkbuf[kn] = \'\\0\';\n'
+              '\t\t\t\tif (slim58_has_ksu_type(kbuf))\n'
+              '\t\t\t\t\treturn -EINVAL;\n'
+              '\t\t\t\tif (slim58_has_su_type(kbuf))\n'
+              '\t\t\t\t\treturn -EACCES;\n'
+              '\t\t\t}\n'
+              '\t\t}\n'
+              '\t}\n'
+              '#endif\n'
+          )
+          s = s[:nl + 1] + vt_block + s[nl + 1:]
+
+          # slim59: sel_write_access is the native compute path that
+          # my_write_access falls through to for EVERY caller while
+          # ksu_selinux_hide_running is false. Queries involving the su type
+          # must answer stock-shaped deny: zero allowed/auditallow AFTER
+          # security_compute_av_user, keep native auditdeny/seqno/flags
+          # (stock dontaudit set == live set -> auditdeny identical; seqno=1
+          # both sides). This turns shell->su transition and su->shell_exec/
+          # toolbox_exec/servicemanager_prop/system_server/heapprofd probes
+          # into the exact stock decision (allowed=0) instead of live allows.
+          anchor = 'security_compute_av_user(state, ssid, tsid, tclass, &avd);'
+          hits = s.count(anchor)
+          if hits != 1:
+              sys.exit('::error::sel_write_access anchor hits=%d - NOT applied' % hits)
+          ai = s.find(anchor)
+          al = s.find('\n', ai)
+          if al == -1:
+              sys.exit('::error::sel_write_access anchor line has no newline')
+          su_block = (
+              '#ifdef CONFIG_KSU_SUSFS\n'
+              '\t/* slim59: su type exists in stock with ZERO allow rules - force\n'
+              '\t * the stock-shaped deny decision (allowed=auditallow=0) while\n'
+              '\t * keeping native auditdeny/seqno/flags for byte-exact fidelity. */\n'
+              '\tif (slim58_has_su_type(scon) || slim58_has_su_type(tcon)) {\n'
+              '\t\tavd.allowed = 0;\n'
+              '\t\tavd.auditallow = 0;\n'
+              '\t}\n'
+              '#endif\n'
+          )
+          s = s[:al + 1] + su_block + s[al + 1:]
+
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
-          print('selinuxfs.c: slim59 entry-node seals applied (access/context/user/member/create/relabel, uid>=10000)')
+          print('selinuxfs.c: slim59 seals applied (access/context/user/create/relabel/member kernel-buf, validatetrans user-buf, su-deny in sel_write_access)')
           SLIM57SEAL_EOF
-          H=$(grep -c 'slim59_has_ksu_type' "$SF" || true)
-          [ "$H" = "7" ] || { echo "::error::slim59 helper references=$H (expected 7: 1 def + 6 call sites)"; exit 1; }
-          B=$(grep -c 'slim59: avc-oracle entry-node seal' "$SF" || true)
-          [ "$B" = "1" ] || { echo "::error::slim59 helper comment blocks=$B (expected 1)"; exit 1; }
-          N=$(grep -c 'slim59: uid>=10000 writers probing' "$SF" || true)
-          [ "$N" = "6" ] || { echo "::error::slim59 seal blocks=$N (expected 6)"; exit 1; }
-          echo "-- slim59: all 6 string-parsing nodes now answer stock -EINVAL to live-only KSU types (ksu/ksu_file/su_key; su NOT blocked - exists in stock) for uid>=10000 writers; setprocattr untouched (su chain alive)"
+          H=$(grep -c 'slim58_has_ksu_type' "$SF")
+          [ "$H" = "8" ] || { echo "::error::slim58_has_ksu_type references=$H (expected 8: 1 def + 6 node seals + 1 validatetrans)"; exit 1; }
+          SU=$(grep -c 'slim58_has_su_type' "$SF")
+          [ "$SU" = "3" ] || { echo "::error::slim58_has_su_type references=$SU (expected 3: 1 def + sel_write_access + validatetrans)"; exit 1; }
+          B=$(grep -c 'slim58: avc-oracle entry-node seal' "$SF" || true)
+          [ "$B" = "1" ] || { echo "::error::slim57 helper comment blocks=$B (expected 1)"; exit 1; }
+          U=$(grep -c 'current_uid().val >= 10000' "$SF" || true)
+          echo "-- slim59: oracle nodes (access/context/user/create/relabel/member) seal live-only KSU types with -EINVAL for ALL callers (no uid gate: detector=uid0 app_zygote); sel_write_access forces allowed=0/auditallow=0 for su-involving queries (stock deny shape); validatetrans seals live-only->-EINVAL, su->-EACCES; setprocattr/load/supercall untouched (su chain alive)"
+          echo "-- slim59 info: residual uid-gate occurrences in selinuxfs.c (vendor susfs gates, expected non-zero): $U"
 
       - name: Patch SELinux status.c (stock-shape guard, slim5/6)
         working-directory: kernel
@@ -5877,7 +5983,7 @@ jobs:
           # abort("Unsupported Device!")；管理器刷入走 BOOTMODE=true 环境有真实 props
           # 故历来不受影响。2026-11-24 已在 bakasu-modern 线实证（v5），slim 线当时漏改。
           properties() { '
-          kernel.string=SukiSU Nova slim59 (6-node entry avc-oracle seal + live-only type list + reboot-oracle seal + adb-path existence ENOENT + full-channel stat-ino + getdents d_ino normalization + sysctl stealth + statx symmetry + banner unification build) for Xiaomi 11 Ultra / Pro (star)
+          kernel.string=SukiSU Nova slim57 (entry-node avc-oracle seal + su-chain restore + reboot-oracle seal + adb-path existence ENOENT + full-channel stat-ino + getdents d_ino normalization + sysctl stealth + statx symmetry + banner unification build) for Xiaomi 11 Ultra / Pro (star)
           do.devicecheck=0
           do.modules=0
           do.systemless=1
@@ -5914,10 +6020,10 @@ jobs:
           AK3
 
           chmod +x anykernel.sh
-          zip -r9 "../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim59-${TIME}.zip" ./*
+          zip -r9 "../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim57-${TIME}.zip" ./*
           # AK3 包结构自检（TWRP 刷机加固回补，2026-11-24 v5 加固项在 slim 线的回归修复）：
           # update-binary / Image.gz 必在，.git 必无 —— 任一不满足即拒绝出包。
-          AKZIP="../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim59-${TIME}.zip"
+          AKZIP="../${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim57-${TIME}.zip"
           UB=$(unzip -l "$AKZIP" | grep -c 'META-INF/com/google/android/update-binary' || true)
           IMGZ=$(unzip -l "$AKZIP" | grep -cE '[ /]Image\.gz' || true)
           GITN=$(unzip -l "$AKZIP" | grep -c '\.git/' || true)
@@ -5929,8 +6035,8 @@ jobs:
       - name: Upload Artifact
         uses: actions/upload-artifact@v6
         with:
-          name: star-SukiSU-Nova-slim59
-          path: ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim59-*.zip
+          name: star-SukiSU-Nova-slim57
+          path: ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim57-*.zip
 
       - name: Optional Release (publishes on every manual build)
         if: inputs.publish_release == 'true'
@@ -5947,8 +6053,9 @@ jobs:
           set -euo pipefail
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
-          ## SukiSU Nova slim59（oracle 封口扩到 member/create/relabel·6 节点全覆盖 + slim58 全量）
-          - **slim59 核心变更：oracle 封口扩到全部 6 个 selinuxfs 字符串解析节点（slim58 仍红的结构性缺口）**——slim57/58 只封 access/context/user 三节点，而 member/relabel/create（security_member_sid/change_sid/transition_sid）同样解析 scontext+tcontext：live policy 里 ksu_file 解析成功返回决策 vs stock 必 -EINVAL，且 stock `allow app_zygote selinuxfs:file {read,write,open}` 对全部节点生效——春秋从这三节点查询即泄漏（结构性缺口，不封必漏）。对策：封口 targets 扩到 6 函数（新增 sel_write_relabel/sel_write_create/sel_write_member；vendor 实文件核验 decl+def=2 命中、def 过滤后=1，与 sel_write_user 形态一致；helper 落点仍取全部 def 行 min）；名单沿用 slim58 live-only 收窄版 {ksu/ksu_file/su_key/su_file/magisk/magisk_file，:su: 不拦}，uid>=10000 门控不变，setprocattr 不拦（su 链零误伤）。**复测预期：6 节点对 uid>=10000 的 live-only type 查询全 -EINVAL；若 detected 仍红且 slim58-oracle-audit.sh 证 D 节矩阵全 -EINVAL、E 节假页正常，则 detected 不走 oracle 面，转下一嫌疑面**
+          ## SukiSU Nova slim59（oracle 封口去 uid 门控 + su 决策级伪装 + 节点面扩展·v13 探针实机归因）
+          - **slim59 核心变更：v13 探针（root/uid10000 双 pass 实机）实锤 slim58 仍红真凶 = 封口 uid>=10000 门控对检测器完全失效**——春秋探针跑在 app_zygote 域，而 app_zygote 保留 root uid 0，stock policy 原生授予 app_zygote security:{compute_av,check_context}（本机 stock_policy.bin 解析实证 avd=0x9）→ access/context 两节点在 stock 上对 uid0 的 app_zygote 完全可达；我们 slim54~58 的所有封口都带 uid>=10000 门控 → 检测器的每一条 oracle 查询都原样穿过封口由 live policydb 应答。对策①：六个 oracle 节点（access/context/user/create/relabel/member，transaction 内核缓冲形态）+ validatetrans（__user 缓冲 copy_from_user 有界扫描）封口全部去 uid 门控，live-only type（ksu/ksu_file/su_key/su_file/magisk/magisk_file）→ -EINVAL（=stock 未知 type 语义，全调用方安全：su 链走 setprocattr、ksud 走 supercall、policy load 走 load 节点，均不经过这些节点；内核内部 avc_has_perm 亦不经 selinuxfs）。对策②：su 型 access 查询决策级伪装——sel_write_access 在 security_compute_av_user 后、scnprintf 前插块：查询含 ":su:" → avd.allowed=0、avd.auditallow=0，保留原生 auditdeny/seqno/flags（stock su 全部规则=dontaudit → auditdeny 逐字相同；seqno=1 双方一致）→ shell→su transition、su→shell_exec/toolbox_exec/servicemanager_prop/system_server/heapprofd 探针从 live allow 变 stock deny。对策③：validatetrans 含 su → -EACCES（stock 无任何 su transition allow 规则，v13 实测 denied 形态即 EACCES）。**安全性论证：setprocattr/load/supercall 三条提权与策略链路零改动，内核内部 su transition 实际执行不受节点封口影响**
+
           - **slim58 核心变更：oracle 名单收窄到 live-only type，修「:su: 封口自伤」（slim57 仍红归因）**——用本机 policy dump 精确重算 oracle 向量全集：①su type 在 stock MIUI policy 里本来就存在（live/stock 均有；live-only 的 111 条 su 规则经甄别全是 vendor 新 policy 分片的 userfaultfd dontaudit，非 KSU 注入），而春秋 DirtySepolicy 判据族明确探测「shell→su 转换」——stock 上该查询解析成功返回 DENY 决策，slim56/57 的封口把 ":su:" 按名拦成 -EINVAL，把 stock 必须答决策的负控制查询自己改成了异常信号，封口反成泄漏源；②真正的 KSU 注入 live-only type = ksu、ksu_file、su_key（零规则孤立 type，本机 dump 实证）；su_file/magisk/magisk_file 两边 policy 均不存在（封了无害保留）。对策：slim57 入口名单与 slim54 susfs 名单均剔除 "su"、补入 "su_key"——修后 su 型查询与 stock 逐字一致（parse 成功→决策），ksu/ksu_file/su_key 型查询仍 -EINVAL；三节点封口结构、slim55 reboot gate、slim19/54 susfs 不变
 
           - **slim57 run#6 刷机包修复（不改号，slim42/46 先例）：TWRP 刷入报 "Updater ended with ERROR: 1"**——真凶 = anykernel.sh 的 do.devicecheck=1：TWRP 环境（本机 A12 时代老 TWRP）getprop 取不到/取错 ro.product.device → 设备校验 abort("Unsupported Device!")；管理器刷入走 BOOTMODE=true 有真实 props 故历来不受影响。2026-11-24 已在 bakasu-modern 线实证修复（v5），slim 线当时漏改，本轮回补：do.devicecheck=0 + AK3 包结构自检（update-binary/Image.gz 必在、.git 必无）。**内核二进制与 run#5 完全一致，仅刷机包脚本修复，春秋检测面零变化**
@@ -5977,7 +6084,7 @@ jobs:
           - 刷机有风险，请备份原内核（Release zip 直接刷入，Artifact zip 需先解外层）
           RELEASE_EOF
 
-          ZIP=$(ls -1 ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim59-*.zip 2>/dev/null | head -1 || true)
+          ZIP=$(ls -1 ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim57-*.zip 2>/dev/null | head -1 || true)
           test -n "$ZIP" || { echo "::error::release zip not found"; exit 1; }
           echo "-- releasing $TAG  ($ZIP)"
 
@@ -5985,7 +6092,7 @@ jobs:
             gh release edit "$TAG" --notes-file /tmp/release-notes.md
           else
             gh release create "$TAG" \
-              --title "SukiSU Nova slim59 (6-node entry avc-oracle seal + live-only type list + reboot-oracle seal + adb-path existence ENOENT + stat/getdents ino normalization + sysctl stealth + statx symmetry + banner unification)" \
+              --title "SukiSU Nova slim57 (entry-node avc-oracle seal + su-chain restore + reboot-oracle seal + adb-path existence ENOENT + stat/getdents ino normalization + sysctl stealth + statx symmetry + banner unification)" \
               --notes-file /tmp/release-notes.md
           fi
           gh release upload "$TAG" "$ZIP" --clobber
