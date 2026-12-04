@@ -28,9 +28,16 @@ name: "Build Kernel with SukiSU Nova (Slim57 - avc-oracle seal moved to selinuxf
 #      ":magisk:", ":magisk_file:"} → return -EINVAL——与 stock "type 不
 #      存在"语义一致；定界冒号保证 ":su:" 不误伤 system_app/untrusted_app
 #      等合法域名（su 后必须紧跟冒号）。
-#      实现形态：helper（slim57_has_ksu_type + slim57_ksu_type_in_user_buf，
-#      strncpy_from_user 256 字节有界拷贝）插在 my_write_access 定义行前；
-#      三个函数体开头（第一个 '{' 后）各插一段 uid>=10000 检查块。
+#      实现形态：helper（slim57_has_ksu_type，定界模式 strstr 扫描）插在
+#      my_write_access 定义行前；三个函数体开头（第一个 '{' 后）各插一段
+#      uid>=10000 检查块。★缓冲读取形态（首轮 CI 实证修正）：这三个节点是
+#      transaction based IO（nfsd 风格），事务包装器已 copy_from_user 到
+#      内核缓冲、处理器签名 char *buf（无 __user）——buf 是内核指针，
+#      直接有界拷贝扫描，绝不可 strncpy_from_user（对内核指针必 -EFAULT，
+#      封口永不触发）。★锚点形态（首轮 CI 实证修正）：三个函数各有前向
+#      声明（行尾 ';'）+ write_op[] 数组引用 + 函数定义共 3 处，锚点按行
+#      过滤（定义行 = 含 static ssize_t 且不以 ';' 结尾），首轮裸计数
+#      "my_write_access definition anchor hits=2" 即声明+定义双命中。
 #   3) setprocattr 入口刻意不拦：su 提权链专用；代价 = uid>=10000 进程
 #      setcon("u:r:su:s0") 从 stock 的 -EINVAL（解析失败）变为解析成功后
 #      MAC transition 检查拒绝（EACCES/EPERM）——errno 形态不同，理论可
@@ -2171,18 +2178,25 @@ jobs:
           # avc_has_perm）；user 节点（security_compute_user）与 context 节点
           # （checkcontext）是同族字符串探测入口。su 提权链走 setprocattr，
           # 不经过这三个节点——入口级封口 = oracle 封死且提权链零误伤。
-          # vendor 树这三个函数的实际形态（依据 slim19 回移植 perl 替换锚点
-          # "security_context_str_to_sid(&fake_state, scon/tcon, ...)" 成功
-          # 落地于 my_write_access/my_write_context 内，且 slim54/56 构建通过）：
+          # vendor 树这三个函数的实际形态（vendor 实文件核验 + 首轮 CI 实证）：
+          #   - 三个函数各出现 3 次：前向声明（行尾 ';'）+ write_op[] 数组
+          #     引用（"[SEL_ACCESS] = my_write_access,"）+ 函数定义——首轮
+          #     构建 "my_write_access definition anchor hits=2" 即声明+定义
+          #     双命中，锚点必须按行过滤：定义行 = 含 'static ssize_t' 且
+          #     不以 ';' 结尾（数组引用不含 "(struct file" 自然滤除）；
           #   - my_write_access / my_write_context：BakaSU 预置钩子（原生
           #     sel_write_access/sel_write_context 的改写版），uid<10000 或
           #     !ksu_selinux_hide_running 时直接 return 原生路径——slim57
           #     封口插在函数体最前（门控之前），开关状态无关；
           #   - sel_write_user：原生 5.4 形态，vendor 未改写。
-          # 封口 = 函数体第一个 '{' 后插入复合块：strncpy_from_user 有界拷贝
-          # （288 字节）→ 定界模式匹配 {":ksu:", ":ksu_file:", ":su:",
-          # ":su_file:", ":magisk:", ":magisk_file:"} → return -EINVAL。
-          # 定界冒号保证 ":su:" 不误伤 system_app/untrusted_app 等合法域名。
+          # 封口 = 函数体第一个 '{' 后插入复合块：内核缓冲有界拷贝（288 字节）
+          # → 定界模式匹配 {":ksu:", ":ksu_file:", ":su:", ":su_file:",
+          # ":magisk:", ":magisk_file:"} → return -EINVAL。
+          # ★重要：这三个节点是 transaction based IO（nfsd/nfsctl 风格，签名
+          # char *buf 无 __user）——事务包装器已 copy_from_user 到内核缓冲，
+          # 处理器内 buf 是内核指针，绝不可 strncpy_from_user（对内核指针必
+          # -EFAULT、封口永不触发，首轮稿隐患）；定界冒号保证 ":su:" 不误伤
+          # system_app/untrusted_app 等合法域名。
           SF="security/selinux/selinuxfs.c"
           test -f "$SF" || { echo "::error::selinuxfs.c not found"; exit 1; }
           python3 - "$SF" <<'SLIM57SEAL_EOF'
@@ -2218,43 +2232,61 @@ jobs:
               '\n'
           )
 
+          import re
+
           def seal_block(indent):
               return (
                   '#ifdef CONFIG_KSU_SUSFS\n'
                   + indent + '{\n'
-                  + indent + '\tchar kbuf[288];\n'
-                  + indent + '\tsize_t kn = count < sizeof(kbuf) - 1 ? count : sizeof(kbuf) - 1;\n'
-                  + indent + '\tint klen = strncpy_from_user(kbuf, buf, kn);\n'
-                  + indent + '\tif (klen > 0) {\n'
-                  + indent + '\t\tkbuf[klen] = \'\\0\';\n'
-                  + indent + '\t\tif (current_uid().val >= 10000 && slim57_has_ksu_type(kbuf))\n'
+                  + indent + '\t/* slim57: uid>=10000 writers probing KSU-injected type names get\n'
+                  + indent + '\t * the stock "-EINVAL: unknown type" answer regardless of the\n'
+                  + indent + '\t * selinux_hide switch. buf is a KERNEL buffer copied in by the\n'
+                  + indent + '\t * selinuxfs transaction wrapper (not __user) - scan directly. */\n'
+                  + indent + '\tif (current_uid().val >= 10000 && size > 0) {\n'
+                  + indent + '\t\tchar kbuf[288];\n'
+                  + indent + '\t\tsize_t kn = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;\n'
+                  + indent + '\t\tmemcpy(kbuf, buf, kn);\n'
+                  + indent + '\t\tkbuf[kn] = \'\\0\';\n'
+                  + indent + '\t\tif (slim57_has_ksu_type(kbuf))\n'
                   + indent + '\t\t\treturn -EINVAL;\n'
                   + indent + '\t}\n'
                   + indent + '}\n'
                   + '#endif\n'
               )
 
+          def find_def_line(text, fn):
+              # Definition vs forward declaration vs write_op[] array ref:
+              #   decl: "static ssize_t <fn>(struct file *file, char *buf, size_t size);"
+              #   def : same signature, line does NOT end with ';' (body '{' follows)
+              #   ref : "[SEL_ACCESS] = <fn>," (no "(struct file")
+              # First CI run proved decl+def both exist ("definition anchor
+              # hits=2"); filter by line content instead of raw substring count.
+              out = []
+              for m in re.finditer(re.escape(fn) + r'\(struct file', text):
+                  ls = text.rfind('\n', 0, m.start()) + 1
+                  le = text.find('\n', m.start())
+                  line = text[ls:le if le != -1 else len(text)]
+                  if 'static ssize_t' in line and not line.rstrip().endswith(';'):
+                      out.append(ls)
+              return out
+
           targets = ['my_write_access', 'my_write_context', 'sel_write_user']
           for fn in targets:
-              def_anchor = fn + '(struct file'
-              n = s.count(def_anchor)
-              if n != 1:
-                  sys.exit('::error::%s definition anchor hits=%d (expected 1) - NOT applied' % (fn, n))
-              # 函数定义行前插 helper（仅第一个目标需要）
+              defs = find_def_line(s, fn)
+              if len(defs) != 1:
+                  sys.exit('::error::%s definition-line hits=%d (expected 1 after decl/ref filter) - NOT applied' % (fn, len(defs)))
+              ls = defs[0]
               if fn == 'my_write_access':
-                  pos = s.find(def_anchor)
-                  ls = s.rfind('\n', 0, pos) + 1
                   s = s[:ls] + helper + s[ls:]
-              # 函数体内第一个 '{' 后插封口块
-              pos = s.find(def_anchor)
-              brace = s.find('{', pos)
+                  defs = find_def_line(s, fn)
+                  ls = defs[0]
+              brace = s.find('{', ls)
               if brace == -1:
                   sys.exit('::error::%s: no function body brace found' % fn)
               nl = s.find('\n', brace)
               if nl == -1:
                   sys.exit('::error::%s: brace line has no newline' % fn)
-              indent = '\t'
-              s = s[:nl + 1] + seal_block(indent) + s[nl + 1:]
+              s = s[:nl + 1] + seal_block('\t') + s[nl + 1:]
 
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           print('selinuxfs.c: slim57 entry-node seals applied (access/context/user, uid>=10000)')
