@@ -28,8 +28,12 @@ name: "Build Kernel with SukiSU Nova (Slim57 - avc-oracle seal moved to selinuxf
 #      ":magisk:", ":magisk_file:"} → return -EINVAL——与 stock "type 不
 #      存在"语义一致；定界冒号保证 ":su:" 不误伤 system_app/untrusted_app
 #      等合法域名（su 后必须紧跟冒号）。
-#      实现形态：helper（slim57_has_ksu_type，定界模式 strstr 扫描）插在
-#      my_write_access 定义行前；三个函数体开头（第一个 '{' 后）各插一段
+#      实现形态：helper（slim57_has_ksu_type，定界模式 strstr 扫描）插在三个
+#      目标函数【文件序最靠前】的定义行前（my_write_context 16.7k <
+#      my_write_access 23.8k < sel_write_user 28.7k——run#3 教训：钉在
+#      my_write_access 前则更早的 my_write_context 封口块调用未声明函数，
+#      隐式声明 + 定义处 conflicting types 硬编译错误）；三个函数体开头
+#      （第一个 '{' 后）各插一段
 #      uid>=10000 检查块。★缓冲读取形态（首轮 CI 实证修正）：这三个节点是
 #      transaction based IO（nfsd 风格），事务包装器已 copy_from_user 到
 #      内核缓冲、处理器签名 char *buf（无 __user）——buf 是内核指针，
@@ -2271,15 +2275,27 @@ jobs:
               return out
 
           targets = ['my_write_access', 'my_write_context', 'sel_write_user']
+
+          # Helper must precede EVERY seal call site in FILE ORDER: the three
+          # definitions are my_write_context < my_write_access < sel_write_user
+          # (char offsets 16.7k / 23.8k / 28.6k in the vendor file). Anchoring
+          # the helper to my_write_access left my_write_context's seal block
+          # (earlier in the file) calling an undeclared function -> implicit
+          # declaration + conflicting types at definition = run #3 hard
+          # compile error. Insert the helper before the EARLIEST def line.
+          all_defs = {}
           for fn in targets:
               defs = find_def_line(s, fn)
               if len(defs) != 1:
                   sys.exit('::error::%s definition-line hits=%d (expected 1 after decl/ref filter) - NOT applied' % (fn, len(defs)))
+              all_defs[fn] = defs[0]
+          first_ls = min(all_defs.values())
+          s = s[:first_ls] + helper + s[first_ls:]
+          for fn in targets:
+              defs = find_def_line(s, fn)
+              if len(defs) != 1:
+                  sys.exit('::error::%s def line lost after helper insertion' % fn)
               ls = defs[0]
-              if fn == 'my_write_access':
-                  s = s[:ls] + helper + s[ls:]
-                  defs = find_def_line(s, fn)
-                  ls = defs[0]
               brace = s.find('{', ls)
               if brace == -1:
                   sys.exit('::error::%s: no function body brace found' % fn)
