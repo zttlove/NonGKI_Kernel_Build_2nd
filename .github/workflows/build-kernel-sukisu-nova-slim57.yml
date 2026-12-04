@@ -2293,7 +2293,7 @@ jobs:
           SLIM57SEAL_EOF
           H=$(grep -c 'slim57_has_ksu_type' "$SF")
           [ "$H" = "4" ] || { echo "::error::slim57 helper references=$H (expected 4: 1 def + 3 call sites)"; exit 1; }
-          B=$(grep -c 'slim57 entry-node seal' "$SF")
+          B=$(grep -c 'slim57: avc-oracle entry-node seal' "$SF" || true)
           [ "$B" = "1" ] || { echo "::error::slim57 helper comment blocks=$B (expected 1)"; exit 1; }
           echo "-- slim57: access/context/user nodes now answer stock -EINVAL to uid>=10000 KSU-type probes (switch-independent); setprocattr untouched (su chain alive)"
 
