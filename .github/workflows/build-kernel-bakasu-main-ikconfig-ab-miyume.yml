@@ -1,4 +1,4 @@
-name: "Build Kernel with BakaSU main (miyume main 0acc1004 + BakaSU main pinned + IKCONFIG A/B: kept=slim12 sanitize fix / disabled=hang-repro bisect)"
+name: "Build Kernel with BakaSU main (miyume main 0acc1004 + BakaSU main pinned + IKCONFIG A/B: kept=slim12 sanitize fix / disabled=hang-repro bisec88t)"
 
 on:
   workflow_dispatch:
