@@ -19,6 +19,10 @@ on:
         options:
           - "kept"
           - "disabled"
+      susfs_off:
+        description: "关闭的 SUSFS 子特性（逗号分隔全名，如 KSU_SUSFS_SUS_MAP,KSU_SUSFS_OPEN_REDIRECT）。填 minimal=关全部子特性（仅留 KSU_SUSFS 基座）。留空=全功能。用于定位存储视图破坏者，不改驱动版本"
+        required: false
+        default: ""
 
 env:
   KERNEL_REPO: zttlove/android_kernel_xiaomi_sm8350_miyume
@@ -38,9 +42,9 @@ env:
   # sucompat 已在 SUSFS 分支原生提供，selinux_hide 经 __maybe_static 宏自配置。
   BAKASU_REPO: https://github.com/Baka-SU/BakaSU.git
   BAKASU_BRANCH: main
-  # 2026-11-24 API 核实的 main 分支 HEAD（含 #672 sid 回归修复）；分支前移即构建失败，
-  # 防止上游漂移破坏锚点补丁。版本码 = 30000 + git rev-list --count HEAD + 700
-  BAKASU_PIN: 57b2db6076f439cfd489f14576444e8f0f2f0a25
+  # 2026-12-06 atom feed 核实的 main 分支 HEAD（前值为 57b2db60，2026-11-24 pin）；
+  # 分支前移即构建失败，防止上游漂移破坏锚点。版本码 = 30000 + git rev-list --count HEAD + 700
+  BAKASU_PIN: 8b98ae9133db451b18069e162fd888742f7d2dd3
 
 jobs:
   build-kernel:
@@ -160,7 +164,7 @@ jobs:
           grep -q 'CONFIG_KSU_SUSFS' fs/stat.c || { echo "::error::fs/stat.c lacks KSU_SUSFS hooks"; exit 1; }
           echo "-- kernel-side SUSFS hooks verified (no kernel patching needed)"
 
-      - name: Configure Kernel (full SUSFS features)
+      - name: Configure Kernel (SUSFS feature toggles via susfs_off)
         working-directory: kernel
         run: |
           set -euo pipefail
@@ -190,6 +194,24 @@ jobs:
           if grep -q 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KCFG"; then
             SYMS="$SYMS KSU_SUSFS_PRIORITY_UID_FILTER"
           fi
+
+          # ==== SUSFS 子特性开关（susfs_off 输入）====
+          SUBS="SUS_PATH SUS_MOUNT SUS_KSTAT SPOOF_UNAME ENABLE_LOG HIDE_KSU_SUSFS_SYMBOLS SPOOF_CMDLINE_OR_BOOTCONFIG OPEN_REDIRECT SUS_MAP PRIORITY_UID_FILTER"
+          SUSFS_OFF="${{ inputs.susfs_off }}"
+          if [ "$SUSFS_OFF" = "minimal" ]; then
+            OFF_LIST="$SUBS"
+          else
+            OFF_LIST=$(echo "$SUSFS_OFF" | tr ',' ' ' | tr -s ' ')
+          fi
+          for sym in $OFF_LIST; do
+            FULL="KSU_SUSFS_${sym}"
+            case " $SYMS " in
+              *" $FULL "*) SYMS=$(echo "$SYMS" | sed "s/\b$FULL\b//g" | tr -s ' ' ' ') ;;
+            esac
+            sed -i "s/^CONFIG_${FULL}=y/# CONFIG_${FULL} is not set/" "$DEFCONFIG_PATH"
+            echo "-- susfs_off: CONFIG_${FULL} -> is not set"
+          done
+          [ -n "$OFF_LIST" ] && echo "== SUSFS 子特性关闭清单: $OFF_LIST ==" || echo "== SUSFS 全功能（susfs_off 为空）=="
 
           if [ "${{ inputs.ikconfig_mode || 'kept' }}" = "disabled" ]; then
             echo "== 二分对照构建：关闭 IKCONFIG/IKCONFIG_PROC（唯一变量，其余与 kept 版逐字节一致）=="
@@ -252,15 +274,23 @@ jobs:
             scripts/config --file out/.config --enable IKCONFIG --enable IKCONFIG_PROC
           fi
 
-          if grep -q 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KCFG"; then
+          if grep -q 'config KSU_SUSFS_PRIORITY_UID_FILTER' "$KCFG" && ! echo "$OFF_LIST" | grep -qw "PRIORITY_UID_FILTER"; then
             scripts/config --file out/.config --enable KSU_SUSFS_PRIORITY_UID_FILTER
           fi
+
+          for sym in $OFF_LIST; do
+            scripts/config --file out/.config --disable "KSU_SUSFS_${sym}"
+          done
 
           make O=out ARCH=arm64 olddefconfig
 
           echo "== 校验 SUSFS 配置生效 =="
           for sym in $SYMS; do
             grep -q "^CONFIG_${sym}=y" out/.config || { echo "::error::CONFIG_${sym} not enabled"; exit 1; }
+          done
+          for sym in $OFF_LIST; do
+            grep -q "^CONFIG_KSU_SUSFS_${sym}=y" out/.config \
+              && { echo "::error::CONFIG_KSU_SUSFS_${sym} 应已关闭但仍为 y（susfs_off 失效）"; exit 1; } || true
           done
           grep -q "^CONFIG_KSU_MANUAL_HOOK=" out/.config \
             && { echo "::error::KSU_MANUAL_HOOK should be off"; exit 1; } || true
@@ -281,7 +311,7 @@ jobs:
           fi
           grep -q "^CONFIG_KSU_TRACEPOINT_HOOK=" out/.config \
             && { echo "::error::KSU_TRACEPOINT_HOOK should be off (5.4 non-GKI)"; exit 1; } || true
-          echo "-- config verified; ENABLE_LOG kept on for faithful repro (slim15 hygiene is a separate variable)"
+          echo "-- config verified (susfs_off=${{ inputs.susfs_off }})"
 
       - name: Build Kernel
         working-directory: kernel
