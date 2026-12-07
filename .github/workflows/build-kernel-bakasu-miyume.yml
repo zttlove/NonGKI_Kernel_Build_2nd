@@ -32,13 +32,13 @@ on:
         required: false
         default: ""
       publish_release:
-        description: "是否发布 GitHub Release（tag = bakasu-main_<日期>_<run>）。默认 false=仅 Artifact"
+        description: "是否发布 GitHub Release（tag = bakasu-main_<日期>_<run>）。默认 true=自动出发布页直刷包；false=仅 Artifact"
         required: false
-        default: "false"
+        default: "true"
         type: choice
         options:
-          - "false"
           - "true"
+          - "false"
 
 permissions:
   contents: write
@@ -527,7 +527,7 @@ jobs:
           name: kernel_bakasu_main_ikcfg_ab
           path: ${{ env.DEVICE_CODENAME }}-BakaSU-main-SUSFS-Full-*.zip
 
-      - name: Release (optional, publish_release=true)
+      - name: Release (publish_release, default true)
         # 【新增 2026-12-07】复现线此前只有 Artifact（双层 zip，需手动解包）。
         # Release 直刷包省一步；tag 带 run_number 防覆盖。
         # 注意 GH_REPO env 必带：本 workflow 不 checkout 自身仓库，工作区根
