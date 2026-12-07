@@ -549,6 +549,16 @@ jobs:
           OFF="${{ inputs.susfs_off }}"
           RAMOOPS="${{ inputs.ramoops_memstart }}"
           TAG="bakasu-main_$(date +%Y%m%d)_${{ github.run_number }}"
+          # 【幂等加固 2026-12-07】同 run 重跑会撞 "a release with the same tag
+          # name already exists"（tag 含 run_number，重跑时 run_number 不变）。
+          # 已存在则先删 release+tag 再重建：既不撞死，又保证标题/notes 始终
+          # 为本工作流当前版本（模板改动后重跑即刷新发布页）。
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "-- release $TAG already exists, deleting for idempotent recreate"
+            gh release delete "$TAG" --yes --cleanup-tag \
+              || gh release delete "$TAG" --yes \
+              || { echo "::error::cannot delete existing release $TAG"; exit 1; }
+          fi
           gh release create "$TAG" "$ZIP" \
             --title "BakaSU main ${{ env.BAKASU_PIN }} @ edwin ${{ env.KERNEL_COMMIT_PIN }} (ikcfg-$MODE)" \
             --notes "## BakaSU main 全功能 SUSFS 内核 · Xiaomi 11 Ultra / Pro (star)
