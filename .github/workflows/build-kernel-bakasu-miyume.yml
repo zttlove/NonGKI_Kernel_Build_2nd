@@ -396,7 +396,7 @@ jobs:
             -Wno-return-type -Wno-shift-negative-value -Wno-array-bounds \
             -Wno-align-mismatch -Wno-sometimes-uninitialized \
             -Wno-compare-distinct-pointer-types -Wno-pointer-to-int-cast \
-            -Wno-void-pointer-to-int-cast" \
+            -Wno-void-pointer-to-int-cast -Wno-array-parameter" \
             HOSTCFLAGS="" 2>&1 | tee build.log
 
           if [ ${PIPESTATUS[0]} -ne 0 ]; then
