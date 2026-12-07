@@ -63,10 +63,13 @@ env:
   # sucompat 已在 SUSFS 分支原生提供，selinux_hide 经 __maybe_static 宏自配置。
   BAKASU_REPO: https://github.com/Baka-SU/BakaSU.git
   BAKASU_BRANCH: main
-  # 2026-12-07 API 核实的 main 分支 HEAD（前值为 57b2db60，2026-11-24 pin；
-  # 8b98ae91 = "fix(ksubot): Fix Telegram rich message rendering (#698)"）。
+  # 2026-12-07 API 核实的 main 分支 HEAD（前值：57b2db60 2026-11-24 pin →
+  # 8b98ae91 2026-12-04 "fix(ksubot): Fix Telegram rich message rendering #698"）。
+  # 8b98ae91→ed3c983 间共 2 提交（a40f1003 ksud symlink EPERM 回退 + ed3c9830
+  # manager ProgressiveBlur UI），改动面仅 manager/ + userspace/ksud +
+  # .gitattributes，kernel/ 零改动——对内核构建无影响，驱动版本码 +2。
   # 分支前移即构建失败，防止上游漂移破坏锚点。版本码 = 30000 + git rev-list --count HEAD + 700
-  BAKASU_PIN: 8b98ae9133db451b18069e162fd888742f7d2dd3
+  BAKASU_PIN: ed3c98302882e9e47b03e71586962d9dd4d151ec
 
 jobs:
   build-kernel:
