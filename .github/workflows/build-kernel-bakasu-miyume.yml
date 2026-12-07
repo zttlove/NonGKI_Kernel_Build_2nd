@@ -544,10 +544,10 @@ jobs:
           gh release create "$TAG" "$ZIP" \
             --title "BakaSU main ${{ env.BAKASU_PIN }} @ miyume ${{ env.KERNEL_COMMIT_PIN }} (ikcfg-$MODE)" \
             --notes "BakaSU main 复现线构建（patch-free，含指纹，勿用于反检测对比测试）。
-- kernel: ${{ env.KERNEL_REPO }} @ ${{ env.KERNEL_COMMIT_PIN }}
-- driver: BakaSU ${{ env.BAKASU_PIN }}
-- ikconfig_mode: $MODE
-- susfs_off: ${OFF:-（全功能）}
-- ramoops: ${RAMOOPS:-（未注入）}
-- TWRP 刷入：do.devicecheck=0 已带；Artifact 需先解外层 zip，Release 直刷。"
+          - kernel: ${{ env.KERNEL_REPO }} @ ${{ env.KERNEL_COMMIT_PIN }}
+          - driver: BakaSU ${{ env.BAKASU_PIN }}
+          - ikconfig_mode: $MODE
+          - susfs_off: ${OFF:-（全功能）}
+          - ramoops: ${RAMOOPS:-（未注入）}
+          - TWRP 刷入：do.devicecheck=0 已带；Artifact 需先解外层 zip，Release 直刷。"
           echo "-- release published: $TAG -> $ZIP"
