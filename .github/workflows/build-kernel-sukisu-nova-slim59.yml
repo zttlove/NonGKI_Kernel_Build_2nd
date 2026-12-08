@@ -955,16 +955,17 @@ on:
 # ─────────────────────────────────────────────────────────────────────────────
 
 env:
-  KERNEL_REPO: zttlove/android_kernel_xiaomi_sm8350-hyperos
-  KERNEL_BRANCH: dynamic
+  KERNEL_REPO: zttlove/android_kernel_xiaomi_sm8350_miyume
+  KERNEL_BRANCH: main
   # Pinned vendor source (8-char SHA).
-  # 2026-11-14: 旧 pin 36982074 被上游抹除（历史重写，仓库仅剩 dynamic 单分支），
-  # 被迫前移到 f4c3fdd4f —— 它是 "Merge branch 'Leecaarmy:dynamic' into dynamic"
-  # 的合并提交，**尚未经开机验证**；首个构建即为开机测试，若出现循环重启，
-  # 排查方向是 Leecaarmy 侧带入的改动（其 fork 的 dynamic 分支）。
-  # Build FAILS if the dynamic branch tip differs -- update ONLY after verifying a new-tip build boots.
-  KERNEL_COMMIT_PIN: "f4c3fdd4"
-  DEFCONFIG_NAME: vendor/star_defconfig
+  # 2026-12-08: 源切到 zttlove/android_kernel_xiaomi_sm8350_miyume —— 单分支 main，
+  # 5.4.302，树侧已内置 SUSFS（fs/susfs.c）与 filename 指针签名的
+  # ksu_handle_* 钩子（fs/exec.c|open.c|stat.c），defconfig 在
+  # arch/arm64/configs/ 下（无 vendor/ 子目录）。
+  # 该 sha 为切换时的 main 分支顶点，**尚未经开机验证**；首个构建即为开机测试。
+  # Build FAILS if the main branch tip differs -- update ONLY after verifying a new-tip build boots.
+  KERNEL_COMMIT_PIN: "0acc1004"
+  DEFCONFIG_NAME: star_defconfig
   DEVICE_CODENAME: star
   OUTPUT_DIR: out
   CLANG_DIR: ${{ github.workspace }}/toolchains/clang
@@ -1019,7 +1020,7 @@ jobs:
           echo "Kernel: $(git log -1 --format='%h %s')"
           if [ "$SHORT_SHA" != "$KERNEL_COMMIT_PIN" ]; then
             echo "::error::vendor kernel source drifted: branch tip ${SHORT_SHA} != pinned ${KERNEL_COMMIT_PIN}"
-            echo "The 'dynamic' branch was moved/rewritten. Update KERNEL_COMMIT_PIN in workflow env ONLY after a build from the new tip is verified to boot."
+            echo "The 'main' branch was moved/rewritten. Update KERNEL_COMMIT_PIN in workflow env ONLY after a build from the new tip is verified to boot."
             exit 1
           fi
 
@@ -5199,7 +5200,7 @@ jobs:
           echo "== slim12：净化嵌入镜像的内核配置（保留 /proc/config.gz 文件本身） =="
           # 原理：kernel/configs.c 用 .incbin "kernel/config_data.gz" 把这个 gz
           # 嵌进 .rodata，/proc/config.gz 与 extract-ikconfig 读的都是它。
-          # vendor 树（zttlove sm8350 hyperos, 5.4）的生成链与主线不同：
+          # vendor 树（zttlove sm8350 miyume / 原 hyperos, 5.4）的生成链与主线不同：
           #   $(obj)/config_data.gz: $(obj)/config_data FORCE
           #     $(call if_changed,gzip)
           #   filechk_cat = cat $<
