@@ -5111,8 +5111,17 @@ jobs:
           # 上游 defconfig 首行混入全角括号（"（CONFIG_MIHW=y"），kconfig 会警告并丢弃该行，
           # 导致小米 millet 驱动（drivers/mihw）被静默关闭，这里剥离全角括号修复
           sed -i 's/\xEF\xBC\x88//g; s/\xEF\xBC\x89//g' "$DEFCONFIG_PATH"
-          grep -q '^CONFIG_MIHW=y' "$DEFCONFIG_PATH" \
-            || { echo "::error::defconfig sanitize failed (MIHW line)"; exit 1; }
+          # 【slim59.2 换树适配】star_defconfig（miyume 树）是纯 ASCII、无
+          # CONFIG_MIHW（该树没有 drivers/mihw，硬件抽象走 CONFIG_MI_HARDWARE_ID），
+          # 故「全角括号行必须被修成 CONFIG_MIHW=y」这条断言只对带 MIHW 的
+          # defconfig（原 hyperos 树）成立。改为：defconfig 里出现 MIHW 才校验，
+          # 否则跳过（sed 仍照跑，防御性剥离全角括号）。
+          if grep -q 'MIHW' "$DEFCONFIG_PATH"; then
+            grep -q '^CONFIG_MIHW=y' "$DEFCONFIG_PATH" \
+              || { echo "::error::defconfig sanitize failed (MIHW line)"; exit 1; }
+          else
+            echo "-- skip MIHW assertion: this defconfig has no MIHW (miyume tree lacks drivers/mihw)"
+          fi
           # 注意：不追加 KSU_SUSFS_PRIORITY_UID_FILTER —— builtin Kconfig 默认 y，
           # 但本树内核侧 SUSFS v2.3.0 没有 susfs_parse_priority_app_strings() 等实现，
           # 开启会在 pkg_observer.c 产生未定义符号，必须在下面显式 disable
