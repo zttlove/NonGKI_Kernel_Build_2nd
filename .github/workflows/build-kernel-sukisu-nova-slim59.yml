@@ -2112,6 +2112,21 @@ jobs:
           # 过滤路径（ksud 用户态 libsepol patch 与 su 域运行时 sid 均不受影响）。
           SVC="security/selinux/ss/services.c"
           test -f "$SVC" || { echo "::error::services.c not found"; exit 1; }
+          # 【slim59.2 换树适配】miyume 树（main@0acc1004）的 fs/susfs.c 已自带
+          # sus_type/sus_avd 存储（susfs_is_sus_type_rcu / susfs_spoof_avd_allowed_rcu），
+          # 上面「回移植 sus_type/avd」步骤的守卫 `if ! grep -q susfs_is_sus_type_rcu
+          # fs/susfs.c` 恒假 → 整个回移植（含 services.c 的 susfs 解析实现）被跳过；
+          # 同时该树 security/selinux/ss/services.c 是原生实现（全文零 susfs 符号，
+          # 也没有 susfs_string_to_context_struct），本步的解析路径封口无落点。
+          # avc oracle 封口改由 selinuxfs 入口节点承担（slim59 步骤：
+          # access/context/user/create/relabel/member/validatetrans），覆盖面等价，
+          # 且与树形态无关。有 susfs 钩子的树仍走原来的名单封口，逻辑不变。
+          if ! grep -q 'susfs_string_to_context_struct' "$SVC"; then
+            grep -q 'string_to_context_struct' "$SVC" \
+              || { echo "::error::services.c has neither susfs hook nor native parser"; exit 1; }
+            echo "-- slim54: services.c has no susfs parse hook (native parser; sus_type storage lives in fs/susfs.c) - seal delegated to selinuxfs entry nodes (slim59); skip"
+            exit 0
+          fi
           python3 - "$SVC" <<'SLIM54ORACLE_EOF'
           import sys
           p = sys.argv[1]
@@ -2369,7 +2384,15 @@ jobs:
                       out.append(ls)
               return out
 
-          targets = ['my_write_access', 'my_write_context', 'sel_write_user',
+          # 【slim59.2 换树适配】miyume 树 security/selinux/selinuxfs.c 是原生实现
+          # ——没有 vendor 预置的 my_write_access / my_write_context 改写钩子
+          # （全文零 susfs 符号），也没有 fake_state 路径；access/context 两个
+          # oracle 节点就是原生 sel_write_access / sel_write_context。封口直接钉
+          # 在这两个原生函数体最前，语义与 slim57~59 完全一致：只拦写侧 oracle
+          # 查询，setprocattr（su 提权链）/ load（ksud sepolicy patch）/ supercall
+          # 都不经过这些节点。守卫注释里关于 vendor 钩子 uid 门控的描述对原生
+          # 函数不适用（原生函数体里没有 `uid < 10000` 早退分支）。
+          targets = ['sel_write_access', 'sel_write_context', 'sel_write_user',
                      'sel_write_create', 'sel_write_relabel', 'sel_write_member']
           vt_fn = 'sel_write_validatetrans'
 
@@ -2532,6 +2555,16 @@ jobs:
           # 会绕过假页看到真实页。这里只额外放行 shell(2000)，不碰 uid 0/1000。
           F=security/selinux/selinuxfs.c
           test -f "$F" || { echo "::error::$F not found"; exit 1; }
+          # 【slim59.2 换树适配】miyume 树（main@0acc1004）的 selinuxfs.c 是原生
+          # 实现，没有 vendor 的 my_sel_open_handle_status 假页钩子（status 节点
+          # 直接走原生 selinux_kernel_status_page）。这种树下本来就无需改 uid 门控：
+          # slim5 的 seqno==0 早退已让 status 页恒为 stock 形态
+          # {sequence=0, policyload=0}，app/shell 读到的就是 stock 值 → 本步跳过。
+          # 有 vendor 钩子的树仍走原来的 sed 放行 shell(2000)。
+          if ! grep -q 'ksu_selinux_hide_enabled' "$F"; then
+            echo "-- skip: no vendor selinux_hide hook in this tree (native selinuxfs); status page already stock-shaped via slim5 guard"
+            exit 0
+          fi
           grep -q 'current_uid()\.val >= 10000 && ksu_selinux_hide_enabled' "$F" \
             || { echo "::error::status hook anchor not found (vendor layout changed?)"; exit 1; }
           sed -i 's/current_uid()\.val >= 10000 && ksu_selinux_hide_enabled/(current_uid().val >= 10000 || current_uid().val == 2000) \&\& ksu_selinux_hide_enabled/' "$F"
