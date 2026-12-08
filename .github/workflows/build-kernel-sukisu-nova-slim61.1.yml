@@ -2891,7 +2891,7 @@ jobs:
           SU=$(grep -c 'slim60_has_su_type' "$SF")
           [ "$SU" = "3" ] || { echo "::error::slim60_has_su_type references=$SU (expected 3: 1 def + sel_write_access + validatetrans)"; exit 1; }
           C=$(grep -c 'slim60_su_chain_caller' "$SF")
-          [ "$C" = "10" ] || { echo "::error::slim60_su_chain_caller references=$C (expected 10: 1 def + 6 seals + sel_write_access + 2x validatetrans)"; exit 1; }
+          [ "$C" = "12" ] || { echo "::error::slim60_su_chain_caller references=$C (expected 12: 1 def + fwd decl + 6 seals + sel_write_access + 2x validatetrans + policy:read)"; exit 1; }
           SM=$(grep -c 'u:r:servicemanager:' "$SF")
           [ "$SM" = "2" ] || { echo "::error::servicemanager allowlist wiring=$SM (expected 2: helper comment + strncmp)"; exit 1; }
           IN=$(grep -c 'u:r:init:' "$SF")
