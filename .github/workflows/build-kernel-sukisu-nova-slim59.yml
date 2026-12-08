@@ -4277,9 +4277,17 @@ jobs:
           if 'slim53_is_adb_path' in s:
               print('fs/open.c: slim53 adb-path normalization already present - skipping')
           else:
-              sig = 'long do_sys_open(int dfd, const char __user *filename, int flags, umode_t mode)\n'
+              # 【slim59.2 换树适配】miyume 树的 fs/open.c 是较新形态：getname() 在
+              # do_sys_openat2() 里（openat2 已回移植），do_sys_open() 只是
+              # build_open_how + 转调的薄封装。helper 必须插在【真正含 getname
+              # 的那个函数】之前，否则调用点落在定义之前 → clang 报
+              # "static declaration of 'rsl53_is_adb_path' follows non-static
+              # declaration"。优先 do_sys_openat2，找不到再回退 do_sys_open。
+              sig = 'static long do_sys_openat2(int dfd, const char __user *filename,'
               if s.count(sig) != 1:
-                  sys.exit('::error::anchor3 (do_sys_open signature) hits=%d - NOT applied' % s.count(sig))
+                  sig = 'long do_sys_open(int dfd, const char __user *filename, int flags, umode_t mode)\n'
+              if s.count(sig) != 1:
+                  sys.exit('::error::anchor3 (do_sys_openat2/do_sys_open sig) hits=%d - NOT applied' % s.count(sig))
               s = s.replace(sig, helper + sig, 1)
 
               body = '\ttmp = getname(filename);\n\tif (IS_ERR(tmp))\n\t\treturn PTR_ERR(tmp);\n'
