@@ -2608,6 +2608,12 @@ jobs:
            * 注入规则；5.4 sel_open_policy 把活 policydb 序列化进 plm->data，read/mmap
            * 均消费该缓冲。替换为 stock 预编译策略拷贝后注入规则不可见，enforcement
            * 不受影响。加载失败 fail-open（服务真实 policy）。 */
+           /* tree-adapt: 门控符号 ksu_selinux_hide_enabled 定义在
+            * security/selinux/ss/services.c 的 ksu compat 块；本树（miyume）
+            * selinuxfs.c 没有 vendor 钩子提供该声明，必须自带 extern，否则
+            * 编译期 use of undeclared identifier。混淆步骤会把两侧同步改名
+            * （ksu_ -> rsx_），这里保留 ksu_ 前缀即可。 */
+           extern bool ksu_selinux_hide_enabled;
           static char *ksu_fake_policy_data;
           static size_t ksu_fake_policy_len;
           static DEFINE_MUTEX(ksu_fake_policy_mutex);
