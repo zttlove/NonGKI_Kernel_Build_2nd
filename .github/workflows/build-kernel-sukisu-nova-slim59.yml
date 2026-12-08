@@ -5890,6 +5890,74 @@ jobs:
             fi
           done
 
+      - name: Silence remaining vendor compiler warnings (5 sites, no behavior change)
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          echo "== 消除 5 处 vendor 编译警告（纯告警，无行为变更）=="
+          # 这些告警都来自新树（miyume）自带的 vendor 代码，不影响产物，但会淹没
+          # Build 日志。逐点做最小、语义等价的修改，每处带 slim60 幂等标记：
+          #   1) include/linux/blkdev.h：struct request 的 csd 只有 8 字节对齐，
+          #      而 smp_call_function_single_async() 形参是 call_single_data_t*
+          #      （typedef 带 __aligned(sizeof) = 32）→ -Walign-mismatch。
+          #      改用 typedef 版本后联合体对齐升到 32；字段名与调用点都不改。
+          #   2) drivers/android/hwui_mon.c：ret 在 checksum 早退路径上未初始化
+          #      就被 pr_err 打印（-Wsometimes-uninitialized）→ 初始化为 0。
+          #   3) drivers/clk/qcom/clk-rpmh.c：min(u32, int 字面量) 触发
+          #      -Wcompare-distinct-pointer-types → 字面量补 (u32)。
+          #   4) techpack/.../hfi_iris2.c：指针直接转 u32（-Wpointer-to-int-cast）
+          #      → 先经 unsigned long 再截断，低 32 位取值不变。
+          #   5) drivers/regulator/qpnp-lcdb-regulator.c：const void* 直接转 u8
+          #      （-Wvoid-pointer-to-int-cast）→ 同样先经 unsigned long。
+          python3 - <<'PYEOF'
+          def patch(path, anchor, repl, tag):
+              s = open(path, encoding='utf-8', errors='surrogateescape').read()
+              if tag in s:
+                  print('-- %s: already patched (idempotent)' % path)
+                  return
+              n = s.count(anchor)
+              if n != 1:
+                  print('::warning::%s: anchor hits=%d (expected 1) - skipped, warning stays' % (path, n))
+                  return
+              open(path, 'w', encoding='utf-8', errors='surrogateescape').write(s.replace(anchor, repl, 1))
+              print('-- %s: patched' % path)
+
+          patch('include/linux/blkdev.h',
+                '\tunion {\n\t\tstruct __call_single_data csd;\n\t\tu64 fifo_time;\n\t};\n',
+                '\tunion {\n\t\t/* slim60: call_single_data_t 携带 32 字节对齐，与\n\t\t * smp_call_function_single_async() 形参要求一致；\n\t\t * 裸 struct 在此只保证 8 字节（-Walign-mismatch）。 */\n\t\tcall_single_data_t csd;\n\t\tu64 fifo_time;\n\t};\n',
+                'slim60: call_single_data_t')
+
+          patch('drivers/android/hwui_mon.c',
+                '\tstruct path hwui_path;\n\tstruct inode *hwui_inode;\n\tint ret;\n',
+                '\tstruct path hwui_path;\n\tstruct inode *hwui_inode;\n\tint ret = 0; /* slim60: checksum 早退路径会读 ret */\n',
+                'slim60: checksum 早退路径会读 ret')
+
+          patch('drivers/clk/qcom/clk-rpmh.c',
+                '\tcmd_state = min(cmd_state, BCM_TCS_CMD_VOTE_MASK);\n',
+                '\t/* slim60: 字面量补 u32，避免 min() 两端类型不一致告警 */\n\tcmd_state = min(cmd_state, (u32)BCM_TCS_CMD_VOTE_MASK);\n',
+                'slim60: 字面量补 u32')
+
+          patch('techpack/video/msm/vidc/hfi_iris2.c',
+                '\t\t(u32)device->iface_q_table.align_virtual_addr, sid);\n',
+                '\t\t/* slim60: 指针先经 unsigned long 再截断，低 32 位取值不变 */\n\t\t(u32)(unsigned long)device->iface_q_table.align_virtual_addr, sid);\n',
+                'slim60: 指针先经 unsigned long')
+
+          patch('drivers/regulator/qpnp-lcdb-regulator.c',
+                '\tlcdb->subtype = (u8)of_device_get_match_data(&pdev->dev);\n',
+                '\t/* slim60: const void* 先经 unsigned long，避免 void-pointer-to-int 告警 */\n\tlcdb->subtype = (u8)(unsigned long)of_device_get_match_data(&pdev->dev);\n',
+                'slim60: const void* 先经 unsigned long')
+          PYEOF
+
+          N=0
+          for f in include/linux/blkdev.h drivers/android/hwui_mon.c \
+                   drivers/clk/qcom/clk-rpmh.c techpack/video/msm/vidc/hfi_iris2.c \
+                   drivers/regulator/qpnp-lcdb-regulator.c; do
+            if grep -q 'slim60' "$f"; then N=$((N + 1)); fi
+          done
+          echo "-- slim60: warning fixes present in $N/5 files"
+          [ "$N" -eq 5 ] || echo "::warning::only $N/5 warning fixes applied - see messages above"
+
       - name: Build Kernel
         working-directory: kernel
         env:
