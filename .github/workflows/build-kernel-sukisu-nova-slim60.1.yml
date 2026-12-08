@@ -2353,11 +2353,12 @@ jobs:
       - name: Seal avc-oracle nodes with caller-domain allowlist gate (su/ksu chain alive, detector sealed) (slim60.1 debug-logged)
         working-directory: kernel
         if: inputs.oracle_seal_gate == 'true'
+        env:
+          DBG: ${{ inputs.seal_debug_log || 'true' }}
         run: |
           set -euo pipefail
 
           echo "== slim60：avc oracle 封口加调用方域门控（slim59 无门控实机证死 ksud 链 → 管理器未安装）=="
-          DBG="${{ inputs.seal_debug_log || 'true' }}"
           echo "-- slim60.1 取证日志开关 seal_debug_log = $DBG（true = 每笔封口判定打印 slim60dbg: node/caller/verdict/payload）"
           # slim56 首版同形实机教训：无门控封口会把 ksud/管理器/su 链上经过
           # selinuxfs 节点的合法 ksu 型写入（ksu 管理文件 restorecon/relabel 到
@@ -6389,6 +6390,7 @@ jobs:
           # "fatal: not a git repository"。GH_REPO 显式指定归属，四个 gh 子命令全部生效。
           GH_REPO: ${{ github.repository }}
           TAG: slim60.1_${{ github.run_number }}
+          DEVICE_CODENAME: ${{ env.DEVICE_CODENAME }}
         run: |
           set -euo pipefail
 
@@ -6430,7 +6432,7 @@ jobs:
           - 刷机有风险，请备份原内核（Release zip 直接刷入，Artifact zip 需先解外层）
           RELEASE_EOF
 
-          ZIP=$(ls -1 ${{ env.DEVICE_CODENAME }}-SukiSU-Nova-slim60.1-*.zip 2>/dev/null | head -1 || true)
+          ZIP=$(ls -1 ${DEVICE_CODENAME}-SukiSU-Nova-slim60.1-*.zip 2>/dev/null | head -1 || true)
           test -n "$ZIP" || { echo "::error::release zip not found"; exit 1; }
           echo "-- releasing $TAG  ($ZIP)"
 
