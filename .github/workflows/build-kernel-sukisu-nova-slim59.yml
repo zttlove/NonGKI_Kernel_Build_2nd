@@ -1460,6 +1460,24 @@ jobs:
           return 0;
           }
           late_initcall(ksu_real_status_normalize);
+
+          /* 【slim59.2 换树适配】miyume 树的 fs/devpts/inode.c 在 CONFIG_KSU 下
+           * 调用 legacy KernelSU 钩子 ksu_handle_devpts()：
+           *   #ifdef CONFIG_KSU
+           *       extern int ksu_handle_devpts(struct inode *);
+           *       ksu_handle_devpts(dentry->d_inode);
+           *   #endif
+           * SukiSU Nova builtin（5.4 manual-hook）不提供该实现 → 链接期
+           * undefined symbol: rsx_handle_devpts（ksu_->rsx_ 混淆后的名字，
+           * 定义处与调用处会被同一条正则同步改名）。该钩子在旧 KSU 里只做
+           * devpts inode 记账，与本项目功能无交集，给空实现把调用点变无害。
+           * 放在本 TU 是因为 CONFIG_SECURITY_SELINUX=y 下它必然参与 vmlinux
+           * 链接（与上面 6 个 compat 符号同一理由）。 */
+          struct inode;
+          int ksu_handle_devpts(struct inode *inode)
+          {
+          return 0;
+          }
           KSU_SVCCOMPAT_EOF
           fi
           for sym in ksu_selinux_hide_enabled ksu_selinux_hide_running \
