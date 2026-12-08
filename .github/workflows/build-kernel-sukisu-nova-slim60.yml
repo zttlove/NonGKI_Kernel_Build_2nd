@@ -32,6 +32,18 @@ name: "Build Kernel with SukiSU Nova (Slim60 - entry-node oracle seal with calle
 #   slim19/54 susfs、slim59.2 换树适配。
 #   命名五处同步 = slim60；混淆正则扩到 slim(25-60)_。
 
+# slim60diag (2026-12-08)：新增诊断输入 oracle_seal_log（默认 false）——封口命中
+#   时打一行中性 tag 的 printk（"oracle-seal: node=... caller=<SELinux 域>
+#   payload=<前 64 字节>"），把一个「只能二分」的问题变成一次开机定位：直接看出
+#   是 access/context/user/create/relabel/member/validatetrans(-su)/access-su 里
+#   哪一处封口、被哪个域（untrusted_app / app_zygote / shell / su / ksu）触发。
+#   背景：slim59 实机「管理器已识别但 su 授权界面一直转圈」——转圈是等待不返回，
+#   与 -EINVAL 早退形态不同，需要区分「封口打死 ksud 的合法写入」与「树侧集成」。
+#   关闭时该 helper 与两条调用点完全不生成（无日志特征、零开销），仅 LOG 分支下
+#   额外校验调用点数量 = 10。
+#   devpts 桩排除说明：ksu_handle_devpts 返回值被丢弃且空实现 = 原厂无钩子行为，
+#   不会造成 pty/授权阻塞，故不作为转圈嫌疑。
+
 # slim59 (2026-12-04)：v13 探针实机归因——封口 uid 门控是结构性漏洞，_detector 在 uid0
 #   slim58 刷入仍红的最终归因（probe13 root/uid10000 双 pass 实机数据）：
 #   1) uid>=10000 门控 = 封口对检测器完全失效。春秋探针跑在 app_zygote 域，
@@ -638,6 +650,14 @@ on:
         options:
           - "true"
           - "false"
+      oracle_seal_log:
+        description: "slim60 诊断：封口命中时打一行 printk（节点 + 调用方 SELinux 域 + payload 前缀），用于一次开机定位「转圈」到底卡在哪个节点、被哪个域触发。默认关——关闭时该函数与字符串完全不编译进去（无日志特征、无开销）"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "true"
+          - "false"
       obfuscate_symbols:
         description: "kallsyms 符号混淆（反探测；preinit runner 编译报错时可临时关掉恢复构建）"
         required: false
@@ -710,6 +730,14 @@ on:
         required: false
         default: "vendor.audio"
         type: string
+      ksud_alias:
+        description: "slim34：是否启用 ksud 改名（comm / cmdline → daemon_comm）。默认 true；置 false 完全不打改名补丁——ksud/ksu/susfsd 以原名出现在 /proc、ps、kill、cmdline 视图（诊断用：排查改名是否干扰管理器↔ksud 通信；代价 = 少一层反检测面）"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
       uid_mask_uids:
         description: "slim44/45：构建期预置的隐藏 uid 名单（逗号分隔的 5 位应用 uid，空=关闭）。默认已内置实机映射的 24 个 uid（=HMA-OSS 黑名单∩已安装，2026-12-01 采集）。运行期 root 可改：echo <uids> > /proc/sys/kernel/proc_view_uid_mask"
         required: false
@@ -2319,6 +2347,8 @@ jobs:
       - name: Seal avc-oracle nodes with caller-domain allowlist gate (su/ksu chain alive, detector sealed) (slim60)
         working-directory: kernel
         if: inputs.oracle_seal_gate == 'true'
+        env:
+          SLIM60_SEAL_LOG: ${{ inputs.oracle_seal_log }}
         run: |
           set -euo pipefail
 
@@ -2363,9 +2393,13 @@ jobs:
           SVC="security/selinux/ss/services.c"
           test -f "$SVC" || { echo "::error::services.c not found"; exit 1; }
           python3 - "$SF" "$SVC" <<'SLIM60SEAL_EOF'
+          import os
           import sys
           import re
           p, svc_path = sys.argv[1], sys.argv[2]
+          # slim60diag：诊断面包屑开关（workflow input oracle_seal_log，默认 false）。
+          # 关闭时面包屑函数与调用点完全不生成 —— 生产构建零开销、无日志特征。
+          LOG = os.environ.get('SLIM60_SEAL_LOG', 'false').strip() == 'true'
           s = open(p, encoding='utf-8', errors='surrogateescape').read()
           if 'slim57_has_ksu_type' in s or 'slim58_has_ksu_type' in s or 'slim60_has_ksu_type' in s:
               print('slim60 entry-node seal already present - skipping')
@@ -2381,6 +2415,36 @@ jobs:
               sidctx_call = 'security_sid_to_context(current_sid(), &ctx, &clen)'
           else:
               sys.exit('::error::security_sid_to_context prototype not found in services.c - NOT applied')
+
+          # slim60diag：面包屑 helper（仅 LOG 时生成）。调用方域用与 su_chain_caller
+          # 相同的 sidctx_call 形态取；查询失败 fail-soft 成 "?"。payload 用精度
+          # 截断（64 字节），避免把未终止缓冲整段打进日志。tag 故意用中性词
+          # "oracle-seal"，不含 ksu/susfs 字样，不污染最终字符串卫生检查。
+          def logline(ind, node, var):
+              if not LOG:
+                  return ''
+              return ind + 'slim60_seal_log(file, "' + node + '", ' + var + ');\n'
+
+          log_helper = ''
+          if LOG:
+              log_helper = (
+                  '#ifdef CONFIG_KSU_SUSFS\n'
+                  'static void slim60_seal_log(struct file *file, const char *node, const char *payload)\n'
+                  '{\n'
+                  'struct selinux_fs_info *fsi = file_inode(file)->i_sb->s_fs_info;\n'
+                  'struct selinux_state *state = fsi->state;\n'
+                  'char *ctx = NULL;\n'
+                  'u32 clen = 0;\n'
+                  'const char *dom = "?";\n'
+                  'if (!' + sidctx_call + ' && ctx)\n'
+                  'dom = ctx;\n'
+                  'pr_info("oracle-seal: node=%s caller=%s payload=%.*s\\n",\n'
+                  'node, dom, 64, payload ? payload : "");\n'
+                  'kfree(ctx);\n'
+                  '}\n'
+                  '#endif\n'
+                  '\n'
+              )
 
           helper = (
               '/* slim58: avc-oracle entry-node seal. Chunqiu probes the live\n'
@@ -2450,11 +2514,12 @@ jobs:
               '}\n'
               '#endif\n'
               '\n'
+              + log_helper
           )
 
           import re
 
-          def seal_block(indent):
+          def seal_block(indent, node):
               return (
                   '#ifdef CONFIG_KSU_SUSFS\n'
                   + indent + '{\n'
@@ -2473,8 +2538,10 @@ jobs:
                   + indent + '\t\tsize_t kn = size < sizeof(kbuf) - 1 ? size : sizeof(kbuf) - 1;\n'
                   + indent + '\t\tmemcpy(kbuf, buf, kn);\n'
                   + indent + '\t\tkbuf[kn] = \'\\0\';\n'
-                  + indent + '\t\tif (slim60_has_ksu_type(kbuf) && !slim60_su_chain_caller(file))\n'
+                  + indent + '\t\tif (slim60_has_ksu_type(kbuf) && !slim60_su_chain_caller(file)) {\n'
+                  + logline(indent + '\t\t\t', node, 'kbuf')
                   + indent + '\t\t\treturn -EINVAL;\n'
+                  + indent + '\t\t}\n'
                   + indent + '\t}\n'
                   + indent + '}\n'
                   + '#endif\n'
@@ -2527,7 +2594,7 @@ jobs:
               nl = s.find('\n', brace)
               if nl == -1:
                   sys.exit('::error::%s: brace line has no newline' % fn)
-              s = s[:nl + 1] + seal_block('\t') + s[nl + 1:]
+              s = s[:nl + 1] + seal_block('\t', fn) + s[nl + 1:]
 
           # slim59/slim60: validatetrans - native node whose handler takes a
           # __user buffer (memdup_user_nul inside), so the kernel-pointer
@@ -2552,10 +2619,14 @@ jobs:
               '\t\t\tsize_t kn = count < sizeof(kbuf) - 1 ? count : sizeof(kbuf) - 1;\n'
               '\t\t\tif (!copy_from_user(kbuf, buf, kn)) {\n'
               '\t\t\t\tkbuf[kn] = \'\\0\';\n'
-              '\t\t\t\tif (slim60_has_ksu_type(kbuf) && !slim60_su_chain_caller(file))\n'
-              '\t\t\t\t\treturn -EINVAL;\n'
-              '\t\t\t\tif (slim60_has_su_type(kbuf) && !slim60_su_chain_caller(file))\n'
-              '\t\t\t\t\treturn -EACCES;\n'
+              '\t\t\t\tif (slim60_has_ksu_type(kbuf) && !slim60_su_chain_caller(file)) {\n'
+              + logline('\t\t\t\t\t', 'validatetrans', 'kbuf')
+              + '\t\t\t\t\treturn -EINVAL;\n'
+              '\t\t\t\t}\n'
+              '\t\t\t\tif (slim60_has_su_type(kbuf) && !slim60_su_chain_caller(file)) {\n'
+              + logline('\t\t\t\t\t', 'validatetrans-su', 'kbuf')
+              + '\t\t\t\t\treturn -EACCES;\n'
+              '\t\t\t\t}\n'
               '\t\t\t}\n'
               '\t\t}\n'
               '\t}\n'
@@ -2588,7 +2659,8 @@ jobs:
               '\t * must succeed - slim56/59 device lessons). */\n'
               '\tif ((slim60_has_su_type(scon) || slim60_has_su_type(tcon)) &&\n'
               '\t    !slim60_su_chain_caller(file)) {\n'
-              '\t\tavd.allowed = 0;\n'
+              + logline('\t\t', 'access-su', 'scon')
+              + '\t\tavd.allowed = 0;\n'
               '\t\tavd.auditallow = 0;\n'
               '\t}\n'
               '#endif\n'
@@ -2606,10 +2678,18 @@ jobs:
           [ "$C" = "10" ] || { echo "::error::slim60_su_chain_caller references=$C (expected 10: 1 def + 6 seals + sel_write_access + 2x validatetrans)"; exit 1; }
           B=$(grep -c 'slim60: caller-domain allowlist gate' "$SF" || true)
           [ "$B" = "1" ] || { echo "::error::slim60 helper comment blocks=$B (expected 1)"; exit 1; }
+          if [ "${SLIM60_SEAL_LOG:-false}" = "true" ]; then
+            L=$(grep -c 'slim60_seal_log' "$SF")
+            echo "-- slim60 diag: seal-log references=$L (expect 10 = 1 def + 6 nodes + validatetrans + validatetrans-su + access-su)"
+            [ "$L" = "10" ] || { echo "::error::slim60 seal-log references=$L (expected 10)"; exit 1; }
+          fi
           U=$(grep -c 'current_uid().val >= 10000' "$SF" || true)
           echo "-- slim60: oracle nodes (access/context/user/create/relabel/member) seal live-only KSU types with -EINVAL, sel_write_access forces allowed=0/auditallow=0 for su-involving queries, validatetrans seals live-only->-EINVAL and su->-EACCES - ALL gated by caller domain: su/ksu domains (ksud/su sessions/manager su shells) pass through to native, every other caller (app_zygote uid0 detector, untrusted_app, shell) gets stock-shaped answers; setprocattr/load/supercall untouched"
           echo "-- slim60 info: residual uid-gate occurrences in selinuxfs.c (susfs/vendor gates if any, may be zero on miyume): $U"
           echo "-- slim60 A/B hint: if the manager still shows \"not installed\" with this build, rebuild once with oracle_seal_gate=false (no-seal build). No-seal boots = seal misfire remains; still dead = miyume tree KSU integration (check /sys/fs/pstore/console-ramoops in recovery: grep -i ksu)."
+          if [ "${SLIM60_SEAL_LOG:-false}" = "true" ]; then
+            echo "-- slim60 diag ON: 开机后执行 su -c \"dmesg | grep oracle-seal\"（或读 /sys/fs/pstore/console-ramoops 再 grep oracle-seal）；每行形如 node=<access|context|user|create|relabel|member|validatetrans[-su]|access-su> caller=<SELinux 域> payload=<前 64 字节>，可据此判定是哪个节点、被哪个域触发封口"
+          fi
 
       - name: Patch SELinux status.c (stock-shape guard, slim5/6)
         working-directory: kernel
@@ -3639,6 +3719,7 @@ jobs:
 
       - name: Alias ksud comm at exec time (slim34, slim35 anchor fix)
         working-directory: kernel
+        if: inputs.ksud_alias == 'true'
         # 改名路线：/proc、kill、ps、socket 四面自洽，不需要隐藏，也不会触发
         # "存在但看不见"的检测器重试风暴。
         # slim35：此步改为 fail-fast。slim34 的锚点正则要求 "*bprm"（星号紧跟），
@@ -3705,6 +3786,7 @@ jobs:
 
       - name: Alias daemon comm at __set_task_comm choke point (slim36)
         working-directory: kernel
+        if: inputs.ksud_alias == 'true'
         env:
           DAEMON_COMM: ${{ inputs.daemon_comm || 'vendor.audio' }}
         run: |
@@ -3766,6 +3848,7 @@ jobs:
 
       - name: Alias ksud cmdline content for unprivileged readers (slim35)
         working-directory: kernel
+        if: inputs.ksud_alias == 'true'
         env:
           DAEMON_COMM: ${{ inputs.daemon_comm || 'vendor.audio' }}
         run: |
