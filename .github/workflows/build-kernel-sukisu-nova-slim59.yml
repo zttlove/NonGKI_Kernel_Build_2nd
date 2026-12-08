@@ -3807,20 +3807,40 @@ jobs:
           fn = 'int vfs_statfs(const struct path *path, struct kstatfs *buf)'
           if s.count(fn) != 1:
               sys.exit('::error::vfs_statfs definition not found in fs/statfs.c')
-          anchor = 'buf->f_flags = calculate_f_flags(path->mnt);'
+          # 【slim59.2 换树适配】锚点改成函数尾部四行（1 tab 缩进）。这棵树的
+          # statfs.c 已被 susfs 改写（SUS_KSTAT / SUS_MOUNT 分支），同一个
+          # f_flags 赋值在 SUS_MOUNT 分支里还出现一次（3 tab 缩进）——旧锚点只取
+          # 单行 → 2 hits 直接中止。带缩进的四行块在全文唯一。
+          anchor = ('\terror = statfs_by_dentry(path->dentry, buf);\n'
+                    '\tif (!error)\n'
+                    '\t\tbuf->f_flags = calculate_f_flags(path->mnt);\n'
+                    '\treturn error;\n')
           if s.count(anchor) != 1:
-              sys.exit('::error::vfs_statfs anchor not found (%d hits) in fs/statfs.c' % s.count(anchor))
-          if '#include <linux/cred.h>' not in s:
-              s = s.replace(fn, '#include <linux/cred.h>\n' + fn, 1)
-          spoof = (
-              '\n\t/* slim23: overlay statfs spoof - report the underlying fs type\n'
-              '\t * to unprivileged readers instead of OVERLAYFS_SUPER_MAGIC. */\n'
-              '\tif (!error && buf->f_type == 0x794c7630u &&\n'
+              sys.exit('::error::vfs_statfs tail anchor hits=%d (expected 1) in fs/statfs.c' % s.count(anchor))
+          helper = (
+              '/* slim23: overlay statfs spoof - report the underlying fs type\n'
+              ' * to unprivileged readers instead of OVERLAYFS_SUPER_MAGIC.\n'
+              ' * systemless root always mounts /system,/vendor,/product as\n'
+              ' * overlayfs; SUS_MOUNT only rewrites mountinfo, statfs still\n'
+              ' * leaks f_type to any unprivileged caller. */\n'
+              'static inline void slim23_statfs_spoof(struct kstatfs *buf)\n'
+              '{\n'
+              '\tif (buf->f_type == 0x794c7630u &&\n'
               '\t    (current_uid().val >= 10000 || current_uid().val == 2000)) {\n'
               '\t\tbuf->f_type = %su;\n'
               '\t\tbuf->f_namelen = 255;\n'
-              '\t}\n' % magic)
-          s = s.replace(anchor, anchor + spoof, 1)
+              '\t}\n'
+              '}\n'
+              '\n' % magic)
+          pre = '' if '#include <linux/cred.h>' in s else '#include <linux/cred.h>\n'
+          s = s.replace(fn, pre + helper + fn, 1)
+          tail = ('\terror = statfs_by_dentry(path->dentry, buf);\n'
+                  '\tif (!error) {\n'
+                  '\t\tbuf->f_flags = calculate_f_flags(path->mnt);\n'
+                  '\t\tslim23_statfs_spoof(buf);\n'
+                  '\t}\n'
+                  '\treturn error;\n')
+          s = s.replace(anchor, tail, 1)
           open(p, 'w').write(s)
           print('statfs spoof installed (overlay -> %s)' % magic)
           PYEOF
