@@ -5698,15 +5698,25 @@ jobs:
               sys.exit(0)
           pat = re.compile(r'#define\s+PCI_VENDOR_ID_ASIX\s+0x9710')
           hits = list(pat.finditer(s))
+          # 【slim59.2 换树适配】miyume 树的 8250_pci.c 里没有本地
+          # `#define PCI_VENDOR_ID_ASIX 0x9710`（只使用 pci_ids.h 的统一宏，
+          # 冲突已不存在）→ 0 命中即无需修补，直接跳过。
+          if len(hits) == 0:
+              print("-- 8250_pci.c: no local ASIX redefinition in this tree - nothing to do")
+              sys.exit(0)
           assert len(hits) == 1, \
               f"anchor count {len(hits)} != 1 - manual review needed"
           s = s[:hits[0].start()] + "#undef PCI_VENDOR_ID_ASIX\n" + s[hits[0].start():]
           open(p, "w").write(s)
           print("-- 8250_pci.c: #undef inserted before redefinition (0x9710 kept, no behavior change)")
           PYEOF
-          grep -B1 'define PCI_VENDOR_ID_ASIX' drivers/tty/serial/8250/8250_pci.c | grep -q '#undef PCI_VENDOR_ID_ASIX' \
-            || { echo "::error::8250_pci.c #undef verification failed"; exit 1; }
-          echo "-- verified: 8250_pci.c macro redefinition guard in place"
+          if grep -q 'define PCI_VENDOR_ID_ASIX' drivers/tty/serial/8250/8250_pci.c; then
+            grep -B1 'define PCI_VENDOR_ID_ASIX' drivers/tty/serial/8250/8250_pci.c | grep -q '#undef PCI_VENDOR_ID_ASIX' \
+              || { echo "::error::8250_pci.c #undef verification failed"; exit 1; }
+            echo "-- verified: 8250_pci.c macro redefinition guard in place"
+          else
+            echo "-- verified: no local ASIX redefinition in this tree (nothing to guard)"
+          fi
 
       - name: Fix array-parameter mismatch in qcacld parser_api.c (no behavior change)
         working-directory: kernel
