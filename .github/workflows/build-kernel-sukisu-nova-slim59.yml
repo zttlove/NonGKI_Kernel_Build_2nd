@@ -1030,6 +1030,14 @@ jobs:
         # star 实机验证 cpufreq_register_driver() 必须在 register_cpu_cycle_counter_cb()
         # 之前（否则冷启动假死/无限重启）。revert 法依赖 HEAD 为 merge commit，
         # 上游历史变化时失效；此 python 版幂等强制，任何树形态都成立。
+        # 【slim59.1 修正】换成 miyume 树（main@0acc1004）后首跑失败：
+        #   replaced span has 0 cpufreq_register_driver / 1 cycle_counter calls。
+        #   新树 qcom_cpufreq_hw_driver_probe 里已经是正确顺序
+        #   （cpufreq_register_driver → lock init → register_cpu_cycle_counter_cb
+        #   → of_platform_populate），cpufreq_register_driver 调用点在 lock init
+        #   区间【之外】（在它前面），故旧断言"区间内必须各有 1 个调用点"必然
+        #   误报。修法：先做全文顺序判定（R<C 即已满足，直接 no-op 通过），
+        #   只有真的顺序颠倒时才走区间替换——幂等、对两种树形态都成立。
         run: |
           set -euo pipefail
           echo "== 强制 qcom-cpufreq-hw.c 注册顺序：cpufreq_register_driver() 在前 =="
@@ -1037,6 +1045,16 @@ jobs:
           import sys
           pc = "drivers/cpufreq/qcom-cpufreq-hw.c"
           s = open(pc).read()
+          CPD = "rc = cpufreq_register_driver(&cpufreq_qcom_hw_driver);"
+          CCB = "rc = register_cpu_cycle_counter_cb(&cycle_counter_cb);"
+          R0, C0 = s.find(CPD), s.find(CCB)
+          if R0 == -1 or C0 == -1:
+              sys.exit("::error::call sites not found in qcom-cpufreq-hw.c (cpufreq_register_driver=%d cycle_counter=%d)" % (R0, C0))
+          if R0 < C0:
+              # 树内已是正确顺序（miyume main@0acc1004 起）：cpufreq_register_driver
+              # 位于 lock init 区间之前，区间替换对它是 no-op——直接判定通过，不改写。
+              print("-- already enforced in tree: cpufreq_register_driver(offset %d) precedes register_cpu_cycle_counter_cb(offset %d); no rewrite" % (R0, C0))
+              sys.exit(0)
           lock_line = "for_each_possible_cpu(cpu)\n\t\tspin_lock_init(&qcom_cpufreq_counter[cpu].lock);\n"
           i = s.find(lock_line)
           j = s.find("\tof_platform_populate(pdev->dev.of_node")
