@@ -2562,7 +2562,7 @@ jobs:
           SLIM54ORACLE_EOF
           grep -q 'slim54_ksu_type_hidden' "$SVC" \
             || { echo "::error::slim54 avc oracle seal patch failed"; exit 1; }
-          N=$(grep -c 'slim54_ksu_type_hidden(scontextp)' "$SVC")
+          N=$(grep -c 'slim54_ksu_type_hidden(scontextp)' "$SVC" || true)
           [ "$N" = "1" ] || { echo "::error::slim54 call-site count=$N (expected 1)"; exit 1; }
           echo "-- slim54: KSU-injected types now parse-fail for unprivileged readers; avc oracle answers stock -EINVAL"
 
@@ -3476,97 +3476,97 @@ jobs:
           open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
           print('selinuxfs.c: slim60 seals applied (access/context/user/create/relabel/member kernel-buf, validatetrans user-buf, su-deny in sel_write_access - ALL behind the slim60_su_chain_caller domain gate)')
           SLIM60SEAL_EOF
-          H=$(grep -c 'slim60_has_ksu_type' "$SF")
+          H=$(grep -c 'slim60_has_ksu_type' "$SF" || true)
           [ "$H" = "5" ] || { echo "::error::slim60_has_ksu_type references=$H (expected 5: 1 def + 1 parser-fields comment + parser-fields body + context-node full scan + validatetrans f1/f2)"; exit 1; }
-          PF=$(grep -c 'slim60_parser_fields' "$SF")
+          PF=$(grep -c 'slim60_parser_fields' "$SF" || true)
           [ "$PF" = "9" ] || { echo "::error::parser-fields wiring=$PF (expected 9: parser_fields def + parser_fields_dirty def+body + 5 sscanf-node seals + validatetrans)"; exit 1; }
-          NT=$(grep -c 'slim60_neuter_types' "$SF")
+          NT=$(grep -c 'slim60_neuter_types' "$SF" || true)
           [ "$NT" = "7" ] || { echo "::error::neuter wiring=$NT (expected 7: 1 def + 6 seal calls)"; exit 1; }
-          RW=$(grep -c 'do_rewrite' "$SF")
+          RW=$(grep -c 'do_rewrite' "$SF" || true)
           [ "$RW" = "9" ] || { echo "::error::do_rewrite wiring=$RW (expected 9: 1 def + helper branch + 7 comment refs)"; exit 1; }
-          RWCALL=$(grep -c 'neuter_types(kbuf, dirty && !priv)' "$SF")
+          RWCALL=$(grep -c 'neuter_types(kbuf, dirty && !priv)' "$SF" || true)
           [ "$RWCALL" = "6" ] || { echo "::error::unconditional neuter calls=$RWCALL (expected 6: one per seal node)"; exit 1; }
-          WB6=$(grep -c 'if (dirty && !priv) {' "$SF")
+          WB6=$(grep -c 'if (dirty && !priv) {' "$SF" || true)
           [ "$WB6" = "0" ] || { echo "::error::hit-only write-back still present=$WB6 (A/B timing asymmetry, 62 shape)"; exit 1; }
-          WB=$(grep -c 'memcpy(buf, kbuf, kn);' "$SF")
+          WB=$(grep -c 'memcpy(buf, kbuf, kn);' "$SF" || true)
           [ "$WB" = "6" ] || { echo "::error::neuter write-back wiring=$WB (expected 6: one per seal node, native path answers)"; exit 1; }
-          CC=$(grep -c 'cache_valid' "$SF")
+          CC=$(grep -c 'cache_valid' "$SF" || true)
           [ "$CC" = "3" ] || { echo "::error::SID-cache wiring=$CC (expected 3: decl + check + set)"; exit 1; }
           SC=$(grep -c 'if (slim60_has_ksu_type(kbuf) && !slim60_su_chain_caller' "$SF" || true)
           [ "$SC" = "0" ] || { echo "::error::short-circuit seal still present=$SC (A/B timing fingerprint, 61.8 shape)"; exit 1; }
-          SU=$(grep -c 'slim60_has_su_type' "$SF")
+          SU=$(grep -c 'slim60_has_su_type' "$SF" || true)
           [ "$SU" = "3" ] || { echo "::error::slim60_has_su_type references=$SU (expected 3: 1 def + sel_write_access + validatetrans)"; exit 1; }
-          C=$(grep -c 'slim60_su_chain_caller' "$SF")
+          C=$(grep -c 'slim60_su_chain_caller' "$SF" || true)
           [ "$C" = "14" ] || { echo "::error::slim60_su_chain_caller references=$C (expected 14: 1 def + fwd decl + 6 seals + su-deny + ss-self + dsp-fallback + 2x validatetrans + policy:read)"; exit 1; }
-          SM=$(grep -c 'u:r:servicemanager:' "$SF")
+          SM=$(grep -c 'u:r:servicemanager:' "$SF" || true)
           [ "$SM" = "2" ] || { echo "::error::servicemanager allowlist wiring=$SM (expected 2: helper comment + strncmp)"; exit 1; }
-          IN=$(grep -c 'u:r:init:' "$SF")
+          IN=$(grep -c 'u:r:init:' "$SF" || true)
           [ "$IN" = "2" ] || { echo "::error::init allowlist wiring=$IN (expected 2: helper comment + strncmp)"; exit 1; }
-          HWM=$(grep -c 'u:r:hwservicemanager' "$SF")
+          HWM=$(grep -c 'u:r:hwservicemanager' "$SF" || true)
           [ "$HWM" = "2" ] || { echo "::error::hwservicemanager allowlist wiring=$HWM (expected 2: slim63 helper comment + strncmp)"; exit 1; }
-          HSM=$(grep -c 'u:r:hsservicemanager' "$SF")
+          HSM=$(grep -c 'u:r:hsservicemanager' "$SF" || true)
           [ "$HSM" = "2" ] || { echo "::error::hsservicemanager allowlist wiring=$HSM (expected 2: slim63 helper comment + strncmp)"; exit 1; }
-          LS=$(grep -c '":lsposed"' "$SF")
+          LS=$(grep -c '":lsposed"' "$SF" || true)
           [ "$LS" = "3" ] || { echo "::error::lsposed pattern wiring=$LS (expected 3: seal pats entry + helper comment + neuter pats entry)"; exit 1; }
-          SSF=$(grep -c 'slim60_has_ss_self' "$SF")
+          SSF=$(grep -c 'slim60_has_ss_self' "$SF" || true)
           [ "$SSF" = "2" ] || { echo "::error::ss_self deny wiring=$SSF (expected 2: def + access condition)"; exit 1; }
-          SN=$(grep -c 'slim60_snap_data' "$SF")
+          SN=$(grep -c 'slim60_snap_data' "$SF" || true)
           [ "$SN" = "6" ] || { echo "::error::policy snapshot data wiring=$SN (expected 6: decl + capture 2 + serve 2 + policy-source log)"; exit 1; }
-          SL=$(grep -c 'slim60_snap_len' "$SF")
+          SL=$(grep -c 'slim60_snap_len' "$SF" || true)
           [ "$SL" = "3" ] || { echo "::error::policy snapshot len wiring=$SL (expected 3: decl + capture + fallback serve)"; exit 1; }
-          STKD=$(grep -c 'slim60_stock_data' "$SF")
+          STKD=$(grep -c 'slim60_stock_data' "$SF" || true)
           [ "$STKD" = "5" ] || { echo "::error::vendor stock policy data wiring=$STKD (expected 5: decl + load + serve 2 + policy-source log)"; exit 1; }
-          STKL=$(grep -c 'slim60_stock_len' "$SF")
+          STKL=$(grep -c 'slim60_stock_len' "$SF" || true)
           [ "$STKL" = "3" ] || { echo "::error::vendor stock policy len wiring=$STKL (expected 3: decl + load + serve)"; exit 1; }
-          STKB=$(grep -c 'slim60_stock_loaded' "$SF")
+          STKB=$(grep -c 'slim60_stock_loaded' "$SF" || true)
           [ "$STKB" = "3" ] || { echo "::error::vendor stock loaded wiring=$STKB (expected 3: decl + check + set)"; exit 1; }
-          FD=$(grep -c 'static bool slim60_su_chain_caller' "$SF")
+          FD=$(grep -c 'static bool slim60_su_chain_caller' "$SF" || true)
           [ "$FD" = "2" ] || { echo "::error::gate helper decl count=$FD (expected 2: fwd decl + def)"; exit 1; }
-          D=$(grep -c 'pr_warn("slim60dbg' "$SF")
+          D=$(grep -c 'pr_warn("slim60dbg' "$SF" || true)
           [ "$D" = "11" ] || { echo "::error::slim60dbg pr_warn sites=$D (expected 11: sid_to_context-fail + verdict line + policy:read src + 2x dsp-fallback scrub + 6x NEUTER)"; exit 1; }
-          WBV=$(grep -c 'verdict=NEUTER' "$SF")
+          WBV=$(grep -c 'verdict=NEUTER' "$SF" || true)
           [ "$WBV" = "6" ] || { echo "::error::NEUTER log wiring=$WBV (expected 6: one per seal node)"; exit 1; }
-          EX=$(grep -c 'PROCESS__EXECMEM' "$SF")
+          EX=$(grep -c 'PROCESS__EXECMEM' "$SF" || true)
           [ "$EX" = "3" ] || { echo "::error::execmem-bit wiring=$EX (expected 3: ifndef + define + clear)"; exit 1; }
-          CR=$(grep -c 'override_creds' "$SF")
+          CR=$(grep -c 'override_creds' "$SF" || true)
           [ "$CR" = "1" ] || { echo "::error::cred-elevation wiring=$CR (expected 1)"; exit 1; }
-          SRC=$(grep -c 'policy:read src=' "$SF")
+          SRC=$(grep -c 'policy:read src=' "$SF" || true)
           [ "$SRC" = "1" ] || { echo "::error::policy source log wiring=$SRC (expected 1)"; exit 1; }
-          FB=$(grep -c 'access:dsp-fallback' "$SF")
+          FB=$(grep -c 'access:dsp-fallback' "$SF" || true)
           [ "$FB" = "3" ] || { echo "::error::dsp-fallback scrub wiring=$FB (expected 3: gate call + 2 scrub log lines)"; exit 1; }
           SEX=$(grep -c 'tclass == SECCLASS_FILE' "$SF" || true)
           [ "$SEX" = "0" ] || { echo "::error::dsp-fallback class gate still present=$SEX (policy value 6 vs kernel SECCLASS_FILE 7 -> dead code)"; exit 1; }
-          SEC=$(grep -c 'SECCLASS_FILE' "$SF")
+          SEC=$(grep -c 'SECCLASS_FILE' "$SF" || true)
           [ "$SEC" = "3" ] || { echo "::error::class-gate leftovers=$SEC (expected 3: 1 pre-existing class lookup + 2 explanatory comments)"; exit 1; }
-          HKS=$(grep -c 'slim61_proc_attr_dirty' "$HK")
+          HKS=$(grep -c 'slim61_proc_attr_dirty' "$HK" || true)
           [ "$HKS" = "2" ] || { echo "::error::hooks.c procattr dirty-check wiring=$HKS (expected 2: def + call)"; exit 1; }
-          HKA=$(grep -c 'slim61_proc_attr_allow' "$HK")
+          HKA=$(grep -c 'slim61_proc_attr_allow' "$HK" || true)
           [ "$HKA" = "2" ] || { echo "::error::hooks.c procattr allowlist wiring=$HKA (expected 2: def + call)"; exit 1; }
-          HKW=$(grep -c 'pr_warn("slim60dbg' "$HK")
+          HKW=$(grep -c 'pr_warn("slim60dbg' "$HK" || true)
           [ "$HKW" = "2" ] || { echo "::error::hooks.c debug log wiring=$HKW (expected 2: procattr NEUTER + selinuxfs open diag)"; exit 1; }
-          HKNT=$(grep -c 'slim61_neuter_types' "$HK")
+          HKNT=$(grep -c 'slim61_neuter_types' "$HK" || true)
           [ "$HKNT" = "2" ] || { echo "::error::hooks.c neuter wiring=$HKNT (expected 2: def + procattr call)"; exit 1; }
-          HKRW=$(grep -c 'do_rewrite' "$HK")
+          HKRW=$(grep -c 'do_rewrite' "$HK" || true)
           [ "$HKRW" = "3" ] || { echo "::error::hooks.c do_rewrite wiring=$HKRW (expected 3: 1 def + helper branch + 1 comment ref)"; exit 1; }
-          HKRWCALL=$(grep -c 'neuter_types(kbuf, dirty && !priv)' "$HK")
+          HKRWCALL=$(grep -c 'neuter_types(kbuf, dirty && !priv)' "$HK" || true)
           [ "$HKRWCALL" = "1" ] || { echo "::error::hooks.c unconditional neuter call=$HKRWCALL (expected 1)"; exit 1; }
-          HKIF=$(grep -c 'if (dirty && !priv) {' "$HK")
+          HKIF=$(grep -c 'if (dirty && !priv) {' "$HK" || true)
           [ "$HKIF" = "0" ] || { echo "::error::hooks.c hit-only write-back still present=$HKIF (A/B timing asymmetry, 62 shape)"; exit 1; }
-          HKWB=$(grep -c 'memcpy(value, kbuf, kn);' "$HK")
+          HKWB=$(grep -c 'memcpy(value, kbuf, kn);' "$HK" || true)
           [ "$HKWB" = "1" ] || { echo "::error::hooks.c neuter write-back wiring=$HKWB (expected 1: native path answers)"; exit 1; }
-          HKL=$(grep -c '":lsposed"' "$HK")
+          HKL=$(grep -c '":lsposed"' "$HK" || true)
           [ "$HKL" = "2" ] || { echo "::error::hooks.c lsposed pattern wiring=$HKL (expected 2: pats entry + neuter pats entry)"; exit 1; }
-          HKZ=$(grep -c 'slim63: procfs attr-write oracle seal' "$HK")
+          HKZ=$(grep -c 'slim63: procfs attr-write oracle seal' "$HK" || true)
           [ "$HKZ" = "1" ] || { echo "::error::hooks.c seal comment wiring=$HKZ (expected 1)"; exit 1; }
-          HKC=$(grep -c 'cache_valid' "$HK")
+          HKC=$(grep -c 'cache_valid' "$HK" || true)
           [ "$HKC" = "3" ] || { echo "::error::procattr SID-cache wiring=$HKC (expected 3: decl + check + set)"; exit 1; }
           HKSC=$(grep -c 'slim61_proc_attr_dirty(kbuf) && !slim61_proc_attr_allow' "$HK" || true)
           [ "$HKSC" = "0" ] || { echo "::error::procattr short-circuit still present=$HKSC (A/B timing fingerprint, 61.8 shape)"; exit 1; }
-          DIA=$(grep -c 'slim60dbg: diag:open' "$HK")
+          DIA=$(grep -c 'slim60dbg: diag:open' "$HK" || true)
           [ "$DIA" = "1" ] || { echo "::error::hooks.c selinuxfs open-diag wiring=$DIA (expected 1: selinux_file_open allowlist-gated trace)"; exit 1; }
-          HKHWM=$(grep -c 'u:r:hwservicemanager' "$HK")
+          HKHWM=$(grep -c 'u:r:hwservicemanager' "$HK" || true)
           [ "$HKHWM" = "2" ] || { echo "::error::hooks.c hwservicemanager allowlist wiring=$HKHWM (expected 2: procattr allow + diag dpriv)"; exit 1; }
-          HKHSM=$(grep -c 'u:r:hsservicemanager' "$HK")
+          HKHSM=$(grep -c 'u:r:hsservicemanager' "$HK" || true)
           [ "$HKHSM" = "2" ] || { echo "::error::hooks.c hsservicemanager allowlist wiring=$HKHSM (expected 2: procattr allow + diag dpriv)"; exit 1; }
           B=$(grep -c 'slim60: caller-domain allowlist gate' "$SF" || true)
           [ "$B" = "1" ] || { echo "::error::slim60 helper comment blocks=$B (expected 1)"; exit 1; }
@@ -3633,7 +3633,7 @@ jobs:
               && grep -q 'status->sequence = 0;' "$STATUS_C" \
               && ! grep -q 'selinux_last_policyload' "$STATUS_C" \
               || { echo "::error::status.c stock-shape guard verification failed"; exit 1; }
-            SEQ=$(grep -c 'status->sequence++' "$STATUS_C")
+            SEQ=$(grep -c 'status->sequence++' "$STATUS_C" || true)
             [ "$SEQ" = "2" ] || { echo "::error::remaining sequence++ sites=$SEQ (expected 2: dead code in frozen policyload)"; exit 1; }
             grep -q 'slim61.1: setenforce seqlock freeze' "$STATUS_C" \
               || { echo "::error::setenforce seqlock freeze missing"; exit 1; }
