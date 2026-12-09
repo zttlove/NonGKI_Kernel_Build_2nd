@@ -3510,8 +3510,6 @@ jobs:
           [ "$HKWB" = "1" ] || { echo "::error::hooks.c neuter write-back wiring=$HKWB (expected 1: native path answers)"; exit 1; }
           HKL=$(grep -c '":lsposed"' "$HK")
           [ "$HKL" = "2" ] || { echo "::error::hooks.c lsposed pattern wiring=$HKL (expected 2: pats entry + neuter pats entry)"; exit 1; }
-          HKL=$(grep -c '":lsposed"' "$HK")
-          [ "$HKL" = "1" ] || { echo "::error::hooks.c lsposed pattern wiring=$HKL (expected 1: pats entry)"; exit 1; }
           HKZ=$(grep -c 'slim62: procfs attr-write oracle seal' "$HK")
           [ "$HKZ" = "1" ] || { echo "::error::hooks.c seal comment wiring=$HKZ (expected 1)"; exit 1; }
           HKC=$(grep -c 'cache_valid' "$HK")
