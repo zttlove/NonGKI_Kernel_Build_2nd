@@ -1,4 +1,4 @@
-name: "Build Kernel (unified: SukiSU Nova slim63 | BakaSU edwin main)"
+name: "Build Kernel · star (SukiSU Nova slim63 / BakaSU edwin)"
 
 on:
   workflow_dispatch:
