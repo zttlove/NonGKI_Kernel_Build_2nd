@@ -2015,9 +2015,11 @@ jobs:
               'strncmp(ctx, "u:r:init:", 9) == 0 ||\n'
               'strncmp(ctx, "u:r:hwservicemanager", 20) == 0 ||\n'
               'strncmp(ctx, "u:r:hsservicemanager", 21) == 0);\n'
+              'kfree(ctx);\n'
               'cache_sid = sid;\n'
               'cache_priv = priv;\n'
               'cache_valid = true;\n'
+              'return priv;\n'
               '}\n'
               '\n'
               '/* slim65: symmetric procattr twin of the selinuxfs neuter-and-defer.\n'
@@ -2145,6 +2147,19 @@ jobs:
                            "\tif (rc == -EINVAL) {\n")
               if hk.count(sx_anchor) != 1:
                   raise SystemExit('hooks.c selinux_inode_setxattr conversion anchor hits=%d' % hk.count(sx_anchor))
+              sx_decls = ('/* slim65: socket xattr seal fwd decls - helpers are defined\n'
+                          ' * further down (selinux_setprocattr); selinux_inode_setxattr\n'
+                          ' * precedes them, and clang rejects block-scope static decls. */\n'
+                          '#ifdef CONFIG_KSU_SUSFS\n'
+                          'static bool slim61_proc_attr_dirty(const char *s);\n'
+                          'static void slim61_neuter_types(char *s, bool do_rewrite);\n'
+                          '#endif\n')
+              hk_lines = hk.splitlines(True)
+              _ix = [i for i, l in enumerate(hk_lines) if 'static int selinux_inode_setxattr(' in l]
+              if not _ix:
+                  raise SystemExit('hooks.c selinux_inode_setxattr definition line not found')
+              hk_lines.insert(_ix[0], sx_decls)
+              hk = ''.join(hk_lines)
               sx_seal = (
                   "\t#ifdef CONFIG_KSU_SUSFS\n"
                   "\t{\n"
@@ -2163,8 +2178,6 @@ jobs:
                   "\t\t * write-back for EVERY security.selinux setxattr;\n"
                   "\t\t * do_rewrite gates only the byte substitution; root\n"
                   "\t\t * components (ksud, su, zygiskd, system) are untouched. */\n"
-                  "\t\tstatic bool slim61_proc_attr_dirty(const char *s);\n"
-                  "\t\tstatic void slim61_neuter_types(char *s, bool do_rewrite);\n"
                   "\t\tif (size && size < 288 && current_uid().val >= 10000) {\n"
                   "\t\t\tchar kbuf[288];\n"
                   "\t\t\tbool dirty;\n"
