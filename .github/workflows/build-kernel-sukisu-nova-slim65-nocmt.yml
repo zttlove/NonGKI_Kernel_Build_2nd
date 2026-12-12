@@ -2250,15 +2250,27 @@ jobs:
           SEC=$(grep -c 'SECCLASS_FILE' "$SF" || true)
           [ "$SEC" = "3" ] || { echo "::error::class-gate leftovers=$SEC (expected 3: 1 pre-existing class lookup + 2 explanatory comments)"; exit 1; }
           HKS=$(grep -c 'slim61_proc_attr_dirty' "$HK" || true)
-          [ "$HKS" = "2" ] || { echo "::error::hooks.c procattr dirty-check wiring=$HKS (expected 2: def + call)"; exit 1; }
+          case "$SXSEAL" in
+            true) EXP_HKS=4; MSG_HKS="4: def + procattr call + sx fwd decl + sx call" ;;
+            *) EXP_HKS=2; MSG_HKS="2: def + procattr call" ;;
+          esac
+          [ "$HKS" = "$EXP_HKS" ] || { echo "::error::hooks.c procattr dirty-check wiring=$HKS (expected $MSG_HKS)"; exit 1; }
           HKA=$(grep -c 'slim61_proc_attr_allow' "$HK" || true)
           [ "$HKA" = "2" ] || { echo "::error::hooks.c procattr allowlist wiring=$HKA (expected 2: def + call)"; exit 1; }
           HKW=$(grep -c 'pr_warn("slim60dbg' "$HK" || true)
           [ "$HKW" = "2" ] || { echo "::error::hooks.c debug log wiring=$HKW (expected 2: procattr NEUTER + selinuxfs open diag)"; exit 1; }
           HKNT=$(grep -c 'slim61_neuter_types' "$HK" || true)
-          [ "$HKNT" = "2" ] || { echo "::error::hooks.c neuter wiring=$HKNT (expected 2: def + procattr call)"; exit 1; }
+          case "$SXSEAL" in
+            true) EXP_NT=4; MSG_NT="4: def + procattr call + sx decl + sx call" ;;
+            *) EXP_NT=2; MSG_NT="2: def + procattr call" ;;
+          esac
+          [ "$HKNT" = "$EXP_NT" ] || { echo "::error::hooks.c neuter wiring=$HKNT (expected $MSG_NT)"; exit 1; }
           HKRW=$(grep -c 'do_rewrite' "$HK" || true)
-          [ "$HKRW" = "3" ] || { echo "::error::hooks.c do_rewrite wiring=$HKRW (expected 3: 1 def + helper branch + 1 comment ref)"; exit 1; }
+          case "$SXSEAL" in
+            true) EXP_RW=5; MSG_RW="5: 1 def + helper branch + 1 comment ref + sx decl + sx comment" ;;
+            *) EXP_RW=3; MSG_RW="3: 1 def + helper branch + 1 comment ref" ;;
+          esac
+          [ "$HKRW" = "$EXP_RW" ] || { echo "::error::hooks.c do_rewrite wiring=$HKRW (expected $MSG_RW)"; exit 1; }
           HKRWCALL=$(grep -c 'neuter_types(kbuf, dirty && !priv)' "$HK" || true)
           [ "$HKRWCALL" = "1" ] || { echo "::error::hooks.c unconditional neuter call=$HKRWCALL (expected 1)"; exit 1; }
           HKIF=$(grep -c 'if (dirty && !priv) {' "$HK" || true)
