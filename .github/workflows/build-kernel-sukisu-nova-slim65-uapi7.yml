@@ -1,5 +1,4 @@
 name: "Build Kernel with SukiSU Nova (Slim65 - DuckDetector timing-defeat: neuter-and-defer seal, native path answers hit and miss alike; ignored-tail parser scan extended to all sscanf nodes)"
-
 on:
   workflow_dispatch:
     inputs:
@@ -59,28 +58,6 @@ on:
         options:
           - "true"
           - "false"
-      fake_fs_magic:
-        description: "slim23：overlayfs 伪装成哪种文件系统（默认 0xEF53=ext4；star 的 /system 若是 erofs 改 0xE0F5E1E2）"
-        required: false
-        default: "0xEF53"
-        type: string
-      camouflage_default_mode:
-        description: "slim38：探测伪装开关默认值（bit0=kill bit2=unix视图 bit4=cmdline bit5=getpriority bit6=ioprio存在性伪装；hide_procs=false 时强制 80，bit0 维度不对症已回退——消融对照用 81/16/0）"
-        required: false
-        default: "1"
-        type: choice
-        options:
-          - "0"
-          - "1"
-          - "5"
-          - "7"
-          - "13"
-          - "15"
-          - "17"
-          - "33"
-          - "49"
-          - "80"
-          - "81"
       boot_opt:
         description: "开机提速（配置级，默认关）：关 INIT_ON_ALLOC 清零加固 + SCHEDSTATS 统计 + DEBUG_INFO（后者只加快 CI 不影响运行）；对反检测无影响，config.gz 已净化"
         required: false
@@ -93,33 +70,6 @@ on:
         description: "slim49：uname -v ↔ /proc/version 版本串统一。本值同时决定 UTS_VERSION（uname -v）与 /proc/version 尾串——必须与 SukiSU 管理器 uname 伪装值逐字一致（当前默认 Mar 20 2023 = 管理器配置值 = Tampered kernel 实证通过值），或直接关闭管理器伪装"
         required: false
         default: "Mon Mar 20 12:57:12 UTC 2023"
-        type: string
-      hide_procs:
-        description: "slim34：是否隐藏 daemon 进程（默认 false=改名路线；true=回到 slim33 的隐藏+ESRCH 路线）"
-        required: false
-        default: "false"
-        type: choice
-        options:
-          - "false"
-          - "true"
-      daemon_comm:
-        description: "slim34：ksud 进程改名后的 comm（<=15 字节，默认 vendor.audio）"
-        required: false
-        default: "vendor.audio"
-        type: string
-      uid_mask_uids:
-        description: "slim44/45：构建期预置的隐藏 uid 名单（逗号分隔的 5 位应用 uid，空=关闭）。默认已内置实机映射的 24 个 uid（=HMA-OSS 黑名单∩已安装，2026-12-01 采集）。运行期 root 可改：echo <uids> > /proc/sys/kernel/proc_view_uid_mask"
-        required: false
-        default: "10031,10121,10188,10227,10245,10340,10343,10344,10351,10367,10369,10371,10373,10375,10377,10379,10390,10392,10395,10405,10408,10417,10429,10445"
-      local_tmp_spoof_ino:
-        description: "slim50/52：/data/local/tmp 目录 stat+getdents 视图上报的 inode 值（stock 参考值 5680，春秋 (b) 检测页实锤 ino=1893375 为后装漂移值）。slim52 起该归一扩展到 fstat 视图与 getdents 枚举视图"
-        required: false
-        default: "5680"
-        type: string
-      local_spoof_ino:
-        description: "slim52：/data/local 目录 stat+getdents 视图上报的 inode 值（默认 5679，与 tmp 的 5680 保持父子不同值）。实机取证：stat /data/local 报 1893309、getdents /data 报 d_ino=1893375，均非 stock 形态；两值必须不同且均不等 5680"
-        required: false
-        default: "5679"
         type: string
       publish_release:
         description: "slim33：是否发 GitHub Release（默认 true；纯测试构建可关掉，避免 Releases 页堆积）"
@@ -148,6 +98,14 @@ env:
   SUKISU_VERSION: "35192"
   SUKISU_VERSION_FULL: "v3.0.0-r1-5803ed42@builtin"
   SUKISU_UAPI: "7"
+  # Advanced defaults moved here to satisfy the 10-input workflow_dispatch limit.
+  FAKE_FS_MAGIC: "0xEF53"
+  CAMOUFLAGE_DEFAULT_MODE: "1"
+  HIDE_PROCS: "false"
+  DAEMON_COMM: "vendor.audio"
+  UID_MASK_UIDS: "10031,10121,10188,10227,10245,10340,10343,10344,10351,10367,10369,10371,10373,10375,10377,10379,10390,10392,10395,10405,10408,10417,10429,10445"
+  LOCAL_TMP_SPOOF_INO: "5680"
+  LOCAL_SPOOF_INO: "5679"
 
 concurrency:
   group: ${{ github.workflow }}
@@ -298,15 +256,26 @@ jobs:
           echo "== 清理内核树 =="
           make mrproper >/dev/null 2>&1 || true
 
-          echo "== 拉取 SukiSU 主仓库 (builtin, UAPI 7) 并接管 drivers/kernelsu =="
+          echo "== 拉取 SukiSU 主仓库固定提交 (UAPI 7) 并接管 drivers/kernelsu =="
           rm -rf SukiSU_src KernelSU drivers/kernelsu drivers/KernelSU
-          git clone --filter=blob:none --no-checkout -b "${{ env.SUKISU_BRANCH }}" "${{ env.SUKISU_REPO }}" SukiSU_src
-          git -C SukiSU_src fetch --depth=1 origin "${{ env.SUKISU_PIN }}" \
-            || git -C SukiSU_src fetch origin "${{ env.SUKISU_PIN }}" \
-            || { echo "::error::cannot fetch driver pin ${{ env.SUKISU_PIN }}"; exit 1; }
-          git -C SukiSU_src checkout --detach "${{ env.SUKISU_PIN }}"
-          ACTUAL_SHA="$(git -C SukiSU_src rev-parse HEAD)"
           PIN_SHA="${{ env.SUKISU_PIN }}"
+          git init -q SukiSU_src
+          git -C SukiSU_src remote add origin "${{ env.SUKISU_REPO }}"
+          FETCH_OK=false
+          for attempt in 1 2 3; do
+            if git -C SukiSU_src -c http.version=HTTP/1.1 fetch --no-tags --depth=1 origin "$PIN_SHA"; then
+              FETCH_OK=true
+              break
+            fi
+            echo "::warning::SukiSU pinned fetch attempt ${attempt}/3 failed"
+            sleep $((attempt * 3))
+          done
+          [ "$FETCH_OK" = "true" ] \
+            || { echo "::error::cannot fetch driver pin $PIN_SHA after 3 attempts"; exit 1; }
+          # Fetch the complete pinned snapshot without blob filtering. Checkout
+          # must never depend on a promisor remote or fetch additional blobs.
+          GIT_NO_LAZY_FETCH=1 git -C SukiSU_src checkout --detach "$PIN_SHA"
+          ACTUAL_SHA="$(git -C SukiSU_src rev-parse HEAD)"
           if [ "$ACTUAL_SHA" != "$PIN_SHA" ]; then
             echo "::error::SukiSU checkout ${ACTUAL_SHA:0:12} != pinned ${PIN_SHA:0:12}"
             exit 1
@@ -321,16 +290,12 @@ jobs:
           echo "-- Nova line verified: version ${{ env.SUKISU_VERSION }}, UAPI ${{ env.SUKISU_UAPI }}, pin ${ACTUAL_SHA:0:8}"
           ln -sfn ../SukiSU_src/kernel drivers/kernelsu
 
-          echo "== Slim15：移除 LSM file_permission 全局钩子（read 路径恢复 stock 级开销）=="
-          L=$(find SukiSU_src/kernel drivers/kernelsu -name 'lsm_hook.c' 2>/dev/null | head -1 || true)
-          if [ -n "$L" ] && grep -q 'LSM_HOOK_INIT(file_permission, ksu_mount_hide_file_permission)' "$L" 2>/dev/null; then
-            sed -i '/LSM_HOOK_INIT(file_permission, ksu_mount_hide_file_permission)/d' "$L"
-            ! grep -q 'LSM_HOOK_INIT(file_permission' "$L" \
-              || { echo "::error::file_permission hook still registered"; exit 1; }
-            echo "-- LSM file_permission hook removed from $L"
-          else
-            echo "::warning::lsm_hook.c / file_permission anchor not found - skipped (verify upstream)"
-          fi
+          echo "== Slim15：保留新版 mount_hide 必需的 LSM file_permission 钩子 =="
+          LSM_LIST="SukiSU_src/kernel/hook/lsm/list.c"
+          test -f "$LSM_LIST" || { echo "::error::hook/lsm/list.c not found"; exit 1; }
+          grep -q 'LSM_HACK_INIT(file_permission, ksu_file_permission_mount);' "$LSM_LIST" \
+            || { echo "::error::required UAPI 7 mount_hide file_permission hook missing"; exit 1; }
+          echo "-- native file_permission mount_hide hook verified and retained"
 
           grep -q 'kernelsu' drivers/Makefile || \
             printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> drivers/Makefile
@@ -2818,8 +2783,8 @@ jobs:
       - name: Set camouflage default mode & document new bits (slim30/slim31/slim31c)
         working-directory: kernel
         env:
-          CAMO_MODE: ${{ inputs.camouflage_default_mode }}
-          HIDE_PROCS: ${{ inputs.hide_procs || 'false' }}
+          CAMO_MODE: ${{ env.CAMOUFLAGE_DEFAULT_MODE }}
+          HIDE_PROCS: ${{ env.HIDE_PROCS || 'false' }}
         run: |
           set -euo pipefail
 
@@ -3337,7 +3302,7 @@ jobs:
       - name: Alias ksud comm at exec time (slim34, slim35 anchor fix)
         working-directory: kernel
         env:
-          DAEMON_COMM: ${{ inputs.daemon_comm || 'vendor.audio' }}
+          DAEMON_COMM: ${{ env.DAEMON_COMM || 'vendor.audio' }}
         run: |
           set -euo pipefail
 
@@ -3397,7 +3362,7 @@ jobs:
       - name: Alias daemon comm at __set_task_comm choke point (slim36)
         working-directory: kernel
         env:
-          DAEMON_COMM: ${{ inputs.daemon_comm || 'vendor.audio' }}
+          DAEMON_COMM: ${{ env.DAEMON_COMM || 'vendor.audio' }}
         run: |
           set -euo pipefail
 
@@ -3451,7 +3416,7 @@ jobs:
       - name: Alias ksud cmdline content for unprivileged readers (slim35)
         working-directory: kernel
         env:
-          DAEMON_COMM: ${{ inputs.daemon_comm || 'vendor.audio' }}
+          DAEMON_COMM: ${{ env.DAEMON_COMM || 'vendor.audio' }}
         run: |
           set -euo pipefail
 
@@ -3577,7 +3542,7 @@ jobs:
           set -euo pipefail
 
           echo "== slim23：app/shell 看到的 overlayfs 伪装回底层文件系统 =="
-          MAGIC="${{ inputs.fake_fs_magic || '0xEF53' }}"
+          MAGIC="${{ env.FAKE_FS_MAGIC || '0xEF53' }}"
           python3 - "$MAGIC" <<'PYEOF'
           import re, sys
           magic = sys.argv[1].strip()
@@ -3637,7 +3602,7 @@ jobs:
       - name: Camouflage ioprio_set/ioprio_get existence probes (slim38, bit6)
         working-directory: kernel
         env:
-          DAEMON_COMM: ${{ inputs.daemon_comm || 'vendor.audio' }}
+          DAEMON_COMM: ${{ env.DAEMON_COMM || 'vendor.audio' }}
         run: |
           set -euo pipefail
 
@@ -3784,8 +3749,8 @@ jobs:
       - name: Normalize stat + getdents inodes for /data/local subtree (slim52)
         working-directory: kernel
         env:
-          SPOOF_LOCAL_INO: ${{ inputs.local_spoof_ino }}
-          SPOOF_TMP_INO: ${{ inputs.local_tmp_spoof_ino }}
+          SPOOF_LOCAL_INO: ${{ env.LOCAL_SPOOF_INO }}
+          SPOOF_TMP_INO: ${{ env.LOCAL_TMP_SPOOF_INO }}
         run: |
           set -euo pipefail
 
@@ -4150,7 +4115,7 @@ jobs:
       - name: Register uid view-mask sysctl + getpriority mask (slim46)
         working-directory: kernel
         env:
-          UID_MASK_UIDS: ${{ inputs.uid_mask_uids || '' }}
+          UID_MASK_UIDS: ${{ env.UID_MASK_UIDS || '' }}
         run: |
           set -euo pipefail
 
@@ -4351,7 +4316,7 @@ jobs:
           grep -n -A3 'slim46_uid_masked(who)' block/ioprio.c
 
       - name: Hide root daemon processes from unprivileged readers (slim25)
-        if: inputs.hide_procs == 'true'
+        if: env.HIDE_PROCS == 'true'
         working-directory: kernel
         run: |
           set -euo pipefail
@@ -5477,14 +5442,14 @@ jobs:
             || { echo "::error::kbuild_build_timestamp 格式不合法: $KBUILD_BUILD_TIMESTAMP"; exit 1; }
           echo "-- KBUILD_BUILD_TIMESTAMP=$KBUILD_BUILD_TIMESTAMP"
 
-          echo "== 预装 UAPI 头文件以启用 SukiSU preinit runner =="
-          make -j$(nproc) O=out ARCH=arm64 \
+          echo "== 预装内核 UAPI 头文件（与 prebuilt preinit runner 无关）=="
+          make -j"$(nproc)" O=out ARCH=arm64 \
             CC="ccache clang" LD="ld.lld" AR="llvm-ar" NM="llvm-nm" \
             headers_install INSTALL_HDR_PATH="$PWD/out/usr" \
-            || echo "::warning::headers_install failed, SukiSU preinit will stay disabled (non-fatal)"
+            || echo "::warning::headers_install failed; continuing with the pinned prebuilt runner"
           test -f out/usr/include/linux/unistd.h \
-            && echo "-- preinit UAPI headers ready" \
-            || echo "::warning::usr/include/linux/unistd.h missing, preinit will be disabled"
+            && echo "-- kernel UAPI headers ready" \
+            || echo "-- kernel UAPI headers unavailable; prebuilt runner is unaffected"
 
           echo "== slim9 自检：验证 UAPI 7 驱动自带的 prebuilt runner 与 unity 引用 =="
           RUNNER_HDR=drivers/kernelsu/preinit/runner/runner_xxd.h
@@ -5500,7 +5465,7 @@ jobs:
           echo "-- prebuilt AArch64 ELF runner header is present and included by core/init.o"
 
           set +e
-          make -j$(nproc) O=out ARCH=arm64 \
+          make -j"$(nproc)" O=out ARCH=arm64 \
             CC="ccache clang" LD="ld.lld" AR="llvm-ar" NM="llvm-nm" \
             OBJCOPY="llvm-objcopy" OBJDUMP="llvm-objdump" STRIP="llvm-strip" \
             CLANG_TRIPLE="aarch64-linux-gnu-" CROSS_COMPILE="aarch64-linux-gnu-" \
@@ -5517,11 +5482,12 @@ jobs:
             -Wno-macro-redefined -Wno-array-parameter -Wno-fortify-source" \
             HOSTCFLAGS="" 2>&1 | tee build.log
 
-          if [ ${PIPESTATUS[0]} -ne 0 ]; then
+          if [ "${PIPESTATUS[0]}" -ne 0 ]; then
             echo "::error::Kernel build failed. Last 200 lines:"
             tail -n 200 build.log
             exit 1
           fi
+          set -e
 
           echo "=== Build finished ==="
           KV=$(grep -m1 -o 'SukiSU version: [0-9]*' build.log | grep -o '[0-9]*$' || true)
@@ -5778,7 +5744,7 @@ jobs:
           - Release 命名同步修正：zip/artifact/tag = slim41（此前停留在 slim34）
           - slim20 核心：SELinux policy 假页（app/shell 读 policy 时服务 stock precompiled_sepolicy）+ status 假页 {0,0} 定格 + sus_avd spoof
           - uname stock 化：.scmversion 纯数字串 --6-g59565037-ab63821773 + **uname -v stock 时间戳**（KBUILD_BUILD_TIMESTAMP 固定，input kbuild_build_timestamp 可填真机 stock 真实值，compile.h/Image 双重断言）
-          - 基线增益回填：cpufreq 无条件强制排序（替换 revert 法）、boot_opt 开机提速开关、blob:none clone、LSM file_permission 钩子移除、KSU_VERSION/UAPI 精确校验、Image 字符串指纹自扫、Release 步骤
+          - 基线增益回填：cpufreq 无条件强制排序（替换 revert 法）、boot_opt 开机提速开关、blob:none 部分克隆改为固定 SHA 完整浅抓取（无 promisor 回源）、保留新版必需的 LSM file_permission 钩子、KSU_VERSION/UAPI 精确校验、Image 字符串指纹自扫、Release 步骤
           - Release 三处命名同步：zip/artifact/tag/name = slim51
           - 刷机有风险，请备份原内核（Release zip 直接刷入，Artifact zip 需先解外层）
           RELEASE_EOF
