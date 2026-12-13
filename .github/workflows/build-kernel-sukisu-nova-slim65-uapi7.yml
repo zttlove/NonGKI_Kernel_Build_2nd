@@ -1,4 +1,5 @@
 name: "Build Kernel with SukiSU Nova (Slim65 - DuckDetector timing-defeat: neuter-and-defer seal, native path answers hit and miss alike; ignored-tail parser scan extended to all sscanf nodes)"
+
 on:
   workflow_dispatch:
     inputs:
@@ -369,107 +370,34 @@ jobs:
             echo "-- reboot gate DISABLED via workflow input; supercall.c left untouched here"
           fi
 
-          echo "== 修复 vendor selinux 预置钩子的 6 个未定义符号（services.c 末尾追加定义，特性关闭语义）=="
+          echo "== 修复 vendor selinux 预置钩子缺失符号（仅注入 UAPI7 驱动未提供的符号）=="
           SVC="security/selinux/ss/services.c"
           test -f "$SVC" || { echo "::error::security/selinux/ss/services.c not found"; exit 1; }
+          for sym in ksu_selinux_hide_running fake_status_initialize_key \
+                     fake_status initialize_fake_status; do
+            grep -q "\b$sym\b" drivers/kernelsu/feature/selinux_hide.c \
+              || { echo "::error::UAPI7 driver missing native symbol $sym"; exit 1; }
+          done
           if ! grep -q 'bool ksu_selinux_hide_enabled' "$SVC"; then
             cat >> "$SVC" <<'KSU_SVCCOMPAT_EOF'
 
-          /* ksu vendor selinux_hide compat：vendor selinuxfs.c/hooks.c 的 BakaSU 预置钩子
-           * 引用的符号，SukiSU builtin 在 5.4 下不提供（>=5.10 版本门控）。
-           * fake_state 不在此列：其调用点已由 sus_type 回移植的 perl 替换消除，
-           * 仅剩 extern 声明（无符号需求）。追加块所需 include：cache.h（__read_mostly）、
-           * jump_label.h（DEFINE_STATIC_KEY_FALSE）、mm.h（alloc_page/page_address）；
-           * mutex.h 本文件已直接包含，bool/NULL 由既有包含链提供。
-           * 特性语义：延迟激活。enabled/running 起步 false（=可启动基线），仅当
-           * late_initcall 成功构造 fake_status 后才置 true，使 vendor 的 my_write_access
-           * / my_write_context / my_setprocattr / my_sel_open_handle_status 对 app uid
-           * （>=10000）走 susfs 过滤路径（uid<10000 与内核进程不受影响），配合 sus_type
-           * 回移植实现 /access、/context 探测的 -EINVAL 与 avd 还原。 */
+          /* UAPI7 builtin driver defines ksu_selinux_hide_running,
+           * fake_status_initialize_key, fake_status and initialize_fake_status in
+           * feature/selinux_hide.c. Do not redefine them here; after symbol
+           * obfuscation those definitions would duplicate the driver symbols in
+           * core/init.o and fail the final vmlinux link. */
           #include <linux/cache.h>
-          #include <linux/jump_label.h>
+          #include <linux/mutex.h>
           #include <linux/mm.h>
 
-          /* enabled 门控 my_sel_open_handle_status（uid>=10000 时以 fake_status 换
-           * 真实页）；running 门控 my_write_access / my_write_context / my_setprocattr
-           * 的 susfs 还原路径（uid>=10000）。两者起步 false（与可启动基线等价），
-           * 仅当 late_initcall 成功构造 fake_status 后才整体置 true —— 任何失败路径
-           * 下内核照常启动，绝不卡第一屏。 */
+          /* vendor selinuxfs BakaSU hooks consume this global flag. The UAPI7
+           * driver keeps its own static copy, so keep this bootstrap flag as a
+           * separate symbol for vendor consumers. */
           bool ksu_selinux_hide_enabled __read_mostly = false;
-          bool ksu_selinux_hide_running __read_mostly = false;
 
-          /* vendor: extern struct static_key_false ...; 仅门控 selinuxfs.c:262 的
-           * 兜底重试（!fake_status 时才触发），置位本身无害 */
-          DEFINE_STATIC_KEY_FALSE(fake_status_initialize_key);
-
-          /* BakaSU: __maybe_static struct page *fake_status = NULL（消费点判空） */
-          struct page *fake_status = NULL;
-
-          /* BakaSU 定义与 vendor extern 均为 struct mutex *；vendor 消费点判空后
-           * lock/unlock 保护 fake_status 读取。此处仅接线指针，初始化函数自身无锁。 */
+          /* BakaSU vendor hooks take a pointer; leave it NULL for the compat
+           * path and let the driver own real status-page initialization. */
           struct mutex *ksu_selinux_status_lock = NULL;
-
-          /* 构造 stock 观感的状态页供 my_sel_open_handle_status 服务给 app uid：
-           * slim5 按照实证修正（KernelSU PR #3647 + 春秋 4.6.x 真机复测）：
-           * <6.10 内核（含 5.4）stock 设备的 status 页指纹是
-           * {sequence=0, policyload=0}——首次策略加载早于页惰性分配，update
-           * 被 page==NULL 静默丢弃，stock 内核此后不再 reload。slim2-4 填的
-           * {sequence=2, policyload=1} 是 6.10+ 形态，春秋报
-           * "sequence/policyload unexpected"。本函数复制真实页的
-           * version/deny_unknown 后按 stock 5.4 形态定格。
-           * 【锁定纪律】5.4 的 selinux_kernel_status_page() 内部自取 status_lock
-           * （ss/status.c:47）。旧版本函数在持锁状态下调用它 → 同一互斥锁自嵌套 →
-           * 死锁在 late_initcall → init 未启动内核即挂死 → 卡第一屏（两次 bootloop
-           * 根因）。本函数因此完全无锁：late_initcall 上下文无并发；vendor 兜底调用
-           * 点（selinuxfs.c:263）也在锁外；最坏并发是双份分配，内容一致后者胜出，
-           * 仅泄漏一页，无碍。 */
-          void initialize_fake_status(void)
-          {
-          struct selinux_kernel_status *fake, *real = NULL;
-          struct page *new_page;
-
-          if (fake_status)
-          return;
-          if (!selinux_state.ss)
-          return;
-
-          if (selinux_state.ss->status_page)
-          real = page_address(selinux_state.ss->status_page);
-
-          new_page = alloc_page(GFP_KERNEL | __GFP_ZERO);
-          if (!new_page) {
-          pr_debug("selinux: status page alloc failed\n");
-          return;
-          }
-          fake = page_address(new_page);
-          fake->version = real ? real->version : SELINUX_KERNEL_STATUS_VERSION;
-          /* stock 5.4 形态：{sequence=0, policyload=0}（<6.10 指纹，见上） */
-          fake->sequence = 0;
-          fake->enforcing = 1;
-          fake->policyload = 0;
-          fake->deny_unknown = real ? real->deny_unknown : 1;
-
-          fake_status = new_page;
-          pr_debug("selinux: status page installed\n");
-          }
-
-          /* 初始化尾段：先装假页，成功才激活 enabled/running。静态键无条件开——
-           * 它只门控兜底重试，假页就绪时 no-op，未就绪时给首次 open 一次重试机会
-           * （重试路径已无锁，不会死锁）。 */
-          static int __init bakasu_fake_status_init(void)
-          {
-          static_key_enable(&fake_status_initialize_key.key);
-          initialize_fake_status();
-          if (fake_status) {
-          ksu_selinux_hide_enabled = true;
-          ksu_selinux_hide_running = true;
-          pr_debug("selinux: status view active\n");
-          } else {
-          pr_debug("selinux: status view unavailable\n");
-          }
-          return 0;
-          }
-          late_initcall(bakasu_fake_status_init);
 
           /* 真实页定格（slim5 重写）：stock 5.4 形态 {sequence=0, policyload=0}。
            * slim4 真机实测：即使 seqno=0 防护保住了 policyload=1，KSU 的 5 次
@@ -502,17 +430,8 @@ jobs:
           late_initcall(ksu_real_status_normalize);
 
           /* 【slim59.2 换树适配】miyume 树的 fs/devpts/inode.c 在 CONFIG_KSU 下
-           * 调用 legacy KernelSU 钩子 ksu_handle_devpts()：
-           *   #ifdef CONFIG_KSU
-           *       extern int ksu_handle_devpts(struct inode *);
-           *       ksu_handle_devpts(dentry->d_inode);
-           *   #endif
-           * SukiSU Nova builtin（5.4 manual-hook）不提供该实现 → 链接期
-           * undefined symbol: rsx_handle_devpts（ksu_->rsx_ 混淆后的名字，
-           * 定义处与调用处会被同一条正则同步改名）。该钩子在旧 KSU 里只做
-           * devpts inode 记账，与本项目功能无交集，给空实现把调用点变无害。
-           * 放在本 TU 是因为 CONFIG_SECURITY_SELINUX=y 下它必然参与 vmlinux
-           * 链接（与上面 6 个 compat 符号同一理由）。 */
+           * 调用 legacy KernelSU 钩子 ksu_handle_devpts()。UAPI7 不提供该实现，
+           * 给空实现把调用点变无害。 */
           struct inode;
           int ksu_handle_devpts(struct inode *inode)
           {
@@ -520,12 +439,11 @@ jobs:
           }
           KSU_SVCCOMPAT_EOF
           fi
-          for sym in ksu_selinux_hide_enabled ksu_selinux_hide_running \
-                     fake_status_initialize_key fake_status \
-                     ksu_selinux_status_lock initialize_fake_status; do
-            grep -q "\b$sym\b" "$SVC" || { echo "::error::services.c missing symbol $sym"; exit 1; }
+          for sym in ksu_selinux_hide_enabled ksu_selinux_status_lock \
+                     ksu_real_status_normalize ksu_handle_devpts; do
+            grep -q "\b$sym\b" "$SVC" || { echo "::error::services.c missing compat symbol $sym"; exit 1; }
           done
-          echo "-- 6 vendor selinux_hide symbols defined in security/selinux/ss/services.c"
+          echo "-- 4 vendor-only selinux/devpts compat symbols defined in services.c"
 
 
       - name: Symmetrize statx syscall timing (slim46)
