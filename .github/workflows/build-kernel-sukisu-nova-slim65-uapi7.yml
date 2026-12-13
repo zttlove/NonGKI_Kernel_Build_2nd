@@ -327,6 +327,64 @@ jobs:
             || { echo "::error::native pre-5.8 strncpy_from_user_nofault compatibility missing"; exit 1; }
           echo "-- native static-key sucompat and pre-5.8 nofault fallback verified"
 
+          echo "== 修复仅刷内核后的管理器加冕：boot-completed 完整扫描 + 首次同步内核凭据 =="
+          TT="SukiSU_src/kernel/manager/throne_tracker.c"
+          BOOT_EVENT="SukiSU_src/kernel/runtime/boot_event.c"
+          test -f "$TT" \
+            || { echo "::error::manager throne tracker source not found"; exit 1; }
+          test -f "$BOOT_EVENT" \
+            || { echo "::error::active boot event source not found"; exit 1; }
+          grep -q '#include "runtime/boot_event.c"' SukiSU_src/kernel/core/unity.h \
+            || { echo "::error::active boot event source is not runtime/boot_event.c"; exit 1; }
+          python3 - "$TT" "$BOOT_EVENT" <<'PYCROWN_EOF'
+          import sys
+
+          tt_path, boot_path = sys.argv[1:]
+          tt = open(tt_path, encoding="utf-8").read()
+          old_first = (
+              "first_run:\n"
+              "\tmutex_lock(&throne_tracker_mutex);\n"
+              "\tthrone_tracker_fn(prune_only);\n"
+              "\tmutex_unlock(&throne_tracker_mutex);\n"
+          )
+          new_first = (
+              "first_run:\n"
+              "\t{\n"
+              "\t\tconst struct cred *old_cred = override_creds(ksu_cred);\n\n"
+              "\t\tmutex_lock(&throne_tracker_mutex);\n"
+              "\t\tthrone_tracker_fn(prune_only);\n"
+              "\t\tmutex_unlock(&throne_tracker_mutex);\n"
+              "\t\trevert_creds(old_cred);\n"
+              "\t}\n"
+          )
+          if tt.count(old_first) != 1:
+              sys.exit("first-run throne tracker anchor hits=%d" % tt.count(old_first))
+          tt = tt.replace(old_first, new_first, 1)
+          open(tt_path, "w", encoding="utf-8").write(tt)
+
+          boot = open(boot_path, encoding="utf-8").read()
+          old_boot = "\ttrack_throne(true);"
+          new_boot = (
+              "\t/* A kernel-only flash does not rename packages.list. A prune-only\n"
+              "\t * pass can leave ksu_manager_appid invalid forever when the rename\n"
+              "\t * observer did not fire earlier, so crown the manager once here. */\n"
+              "\ttrack_throne(false);"
+          )
+          if boot.count(old_boot) != 1:
+              sys.exit("boot-completed track_throne anchor hits=%d" % boot.count(old_boot))
+          boot = boot.replace(old_boot, new_boot, 1)
+          open(boot_path, "w", encoding="utf-8").write(boot)
+          PYCROWN_EOF
+          grep -q 'const struct cred \*old_cred = override_creds(ksu_cred);' "$TT" \
+            || { echo "::error::first-run credential override patch failed"; exit 1; }
+          grep -q 'revert_creds(old_cred);' "$TT" \
+            || { echo "::error::first-run credential restore missing"; exit 1; }
+          [ "$(grep -c 'track_throne(false);' "$BOOT_EVENT")" = "1" ] \
+            || { echo "::error::boot-completed full manager scan patch failed"; exit 1; }
+          ! grep -q 'track_throne(true);' "$BOOT_EVENT" \
+            || { echo "::error::boot-completed is still prune-only"; exit 1; }
+          echo "-- manager boot crowning repaired without changing fd authentication or signature checks"
+
           REBOOT_GATE="${{ inputs.reboot_gate || 'false' }}"
           if [ "$REBOOT_GATE" = "true" ]; then
           echo "== SukiSU builtin 加固：sys_reboot supercall fd 自举通道的调用方门控 =="
