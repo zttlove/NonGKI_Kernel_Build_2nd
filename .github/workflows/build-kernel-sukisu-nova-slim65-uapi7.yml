@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       reboot_gate:
-        description: "启用 sys_reboot supercall fd 自举门控（反探测加固；出现开机循环请关掉）"
+        description: "sys_reboot fd 自举门控（默认关闭以保证管理器首次安装；开启后仅 root/已注册管理器可获取 fd，未安装状态会显示未安装）"
         required: false
-        default: "true"
+        default: "false"
         type: choice
         options:
           - "true"
@@ -964,9 +964,21 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "== slim55：reboot supercall oracle 封口（detected 真凶对症）==="
+          echo "== slim55：reboot supercall oracle 封口（可选加固）==="
+          REBOOT_GATE="${{ inputs.reboot_gate || 'false' }}"
           DIS="SukiSU_src/kernel/supercall/supercall.c"
           test -f "$DIS" || { echo "::error::supercall/supercall.c not found"; exit 1; }
+          if [ "$REBOOT_GATE" != "true" ]; then
+            # A fresh manager is not present in ksu_manager_uid_authorized()
+            # until it has bootstrapped its fd. Never add that gate here when
+            # the input is false, or the manager can never finish first install.
+            ! grep -q 'bakasu anti-detect' "$DIS" \
+              || { echo "::error::reboot_gate=false but an earlier gate is present"; exit 1; }
+            grep -q 'int fd = ksu_install_fd();' "$DIS" \
+              || { echo "::error::upstream fd installation path missing"; exit 1; }
+            echo "-- reboot_gate=false：保留上游 fd 自举路径，允许管理器首次安装"
+            exit 0
+          fi
           if grep -q 'bakasu anti-detect' "$DIS"; then
             echo "-- reboot_gate=true：门控已由 Integrate 步骤打上，slim55 校验："
             grep -q 'ksu_manager_uid_authorized(current_uid().val)' "$DIS" \
