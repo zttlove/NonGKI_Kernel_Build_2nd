@@ -4444,7 +4444,7 @@ jobs:
               '        return 0;\n\n')
           n = 0
           for name in ('ksu_handle_faccessat', 'ksu_handle_stat'):
-              pat = re.compile(r'(    pr_info\("%s: su->sh!\\n"\);\n)' % name)
+              pat = re.compile(r'(?m)^([ \t]*pr_info\("%s: su->sh!\\n"\);\n)' % name)
               if not pat.search(s):
                   sys.exit('::error::anchor not found for %s' % name)
               s, k = pat.subn(lambda m: guard + m.group(1), s)
