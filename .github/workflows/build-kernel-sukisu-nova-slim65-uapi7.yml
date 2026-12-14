@@ -1720,12 +1720,6 @@ jobs:
               '\t * is already unambiguous: class gate dropped, real class value\n'
               '\t * and post-scrub vector are logged. */\n'
               '\tif (!slim60_su_chain_caller(file, "access:dsp-fallback", scon)) {\n'
-              '\t\t/* 春秋 4.6.6 access seqno 交叉校验：status 页已按 stock\n'
-              '\t\t * 5.4 形态冻结为 {sequence=0, policyload=0}，access 节点\n'
-              '\t\t * 也必须返回首次策略加载的 seqno=1。latest_granting 会随\n'
-              '\t\t * KSU/LSPosed 重载递增，原样返回会形成 access seqno 异常。\n'
-              '\t\t * su/ksu 白名单仍读取真实序号。 */\n'
-              '\t\tavd.seqno = 1;\n'
               '\t\tif (strstr(scon, "u:r:kernel:s0") &&\n'
               '\t\t    strstr(tcon, "u:object_r:adb_data_file:s0")) {\n'
               '\t\t\tavd.allowed &= ~0x00000002UL;\t/* file:read */\n'
@@ -2164,8 +2158,6 @@ jobs:
           [ "$SRC" = "1" ] || { echo "::error::policy source log wiring=$SRC (expected 1)"; exit 1; }
           FB=$(grep -c 'access:dsp-fallback' "$SF" || true)
           [ "$FB" = "3" ] || { echo "::error::dsp-fallback scrub wiring=$FB (expected 3: gate call + 2 scrub log lines)"; exit 1; }
-          SQN=$(grep -c 'avd.seqno = 1;' "$SF" || true)
-          [ "$SQN" = "1" ] || { echo "::error::access seqno stock-shape wiring=$SQN (expected 1)"; exit 1; }
           SEX=$(grep -c 'tclass == SECCLASS_FILE' "$SF" || true)
           [ "$SEX" = "0" ] || { echo "::error::dsp-fallback class gate still present=$SEX (policy value 6 vs kernel SECCLASS_FILE 7 -> dead code)"; exit 1; }
           SEC=$(grep -c 'SECCLASS_FILE' "$SF" || true)
@@ -2289,21 +2281,17 @@ jobs:
           A2 = "\tINIT_WORK(&susfs_extra_works, susfs_run_extra_works);"
           if s.count(A2) != 1:
               raise SystemExit("susfs.c susfs_init anchor hits=%d" % s.count(A2))
-          s = s.replace(A2, A2 + "\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tsusfs_add_sus_path_kernel(\"/data/system/nyazygisk\");\n\t/* TrustAttestor L0: built-in CONFIG_KSU=y exposes\n\t * /sys/module/kernelsu through module parameters. Hide the inode at\n\t * the generic VFS lookup layer so stat/access/mkdirat/symlink and the\n\t * upgraded '/./' probe all see a stock nonexistent sysfs path.\n\t * uid<10000 and allowlisted root components retain full access. */\n\tsusfs_add_sus_path_kernel(\"/sys/module/kernelsu\");\n#endif\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\t/* Duck Detector 'Zygote next' mount view: zygisk/LSPosed bind mounts\n\t * are created with mnt_id >= DEFAULT_KSU_MNT_ID (2000000000) and are\n\t * only filtered out of /proc/*/mountinfo while this key is on. Enable\n\t * it by default so non-ksu processes never see the bind mounts that\n\t * replace /apex/com.android.art/bin/dex2oat*, while the manager can\n\t * still toggle it at runtime through the SUSFS ioctl. */\n\tstatic_branch_enable(&susfs_is_hide_sus_mnts_for_non_su_procs_enabled);\n#endif")
+          s = s.replace(A2, A2 + "\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tsusfs_add_sus_path_kernel(\"/data/system/nyazygisk\");\n#endif")
 
           io.open(p, "w", encoding="utf-8").write(s)
           print("-- sus_path hide applied (slim65)")
           SUSPATH64_EOF
           H64=$(grep -c 'susfs_add_sus_path_kernel' fs/susfs.c || true)
-          [ "$H64" = "3" ] || { echo "::error::sus_path_kernel wiring=$H64 (expected 3: def + 2 susfs_init calls)"; exit 1; }
+          [ "$H64" = "2" ] || { echo "::error::sus_path_kernel wiring=$H64 (expected 2: def + susfs_init call)"; exit 1; }
           P64=$(grep -c 'nyazygisk' fs/susfs.c || true)
           [ "$P64" = "3" ] || { echo "::error::nyazygisk refs=$P64 (expected 3: idempotent marker + helper comment + init call)"; exit 1; }
           C64=$(grep -c 'susfs_add_sus_path_kernel("/data/system/nyazygisk")' fs/susfs.c || true)
           [ "$C64" = "1" ] || { echo "::error::sus_path_kernel call wiring=$C64 (expected 1)"; exit 1; }
-          KM=$(grep -c 'susfs_add_sus_path_kernel("/sys/module/kernelsu")' fs/susfs.c || true)
-          [ "$KM" = "1" ] || { echo "::error::kernelsu sysfs hiding wiring=$KM (expected 1)"; exit 1; }
-          HM=$(grep -c 'static_branch_enable(&susfs_is_hide_sus_mnts_for_non_su_procs_enabled)' fs/susfs.c || true)
-          [ "$HM" = "2" ] || { echo "::error::mountinfo hiding enable wiring=$HM (expected 2: setter + susfs_init)"; exit 1; }
           L64=$(grep -c 'LH_SUS_PATH_LOOP' fs/susfs.c || true)
           [ "$L64" -ge "3" ] || { echo "::error::sus_path_loop list refs=$L64 (expected >=3)"; exit 1; }
           echo "-- slim65 sus_path assertions passed"
@@ -5680,7 +5668,7 @@ jobs:
           set -euo pipefail
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
-          - 一句话说明：这是给 Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
+          - Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
           - 标签行：UAPI 7 · 35192 / 5.4 Non-GKI / SUSFS / 管理器 v3.0.0-r1
           - 本版改动：真实 UAPI 7（固定提交 5803ed42）、boot-completed 完整扫描、首次扫描恢复内核凭据、保留 KSU 与 SUSFS
           - 关键参数：reboot_gate=false；驱动提交 5803ed42d1076c18fd4a9a2f8affa24a5fd0876a；内核树 zttlove/android_kernel_xiaomi_sm8350_miyume @ 0acc1004；YML SHA-256 见下载页
