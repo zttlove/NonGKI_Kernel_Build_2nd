@@ -1720,6 +1720,12 @@ jobs:
               '\t * is already unambiguous: class gate dropped, real class value\n'
               '\t * and post-scrub vector are logged. */\n'
               '\tif (!slim60_su_chain_caller(file, "access:dsp-fallback", scon)) {\n'
+              '\t\t/* 春秋 4.6.6 access seqno 交叉校验：status 页已按 stock\n'
+              '\t\t * 5.4 形态冻结为 {sequence=0, policyload=0}，access 节点\n'
+              '\t\t * 也必须返回首次策略加载的 seqno=1。latest_granting 会随\n'
+              '\t\t * KSU/LSPosed 重载递增，原样返回会形成 access seqno 异常。\n'
+              '\t\t * su/ksu 白名单仍读取真实序号。 */\n'
+              '\t\tavd.seqno = 1;\n'
               '\t\tif (strstr(scon, "u:r:kernel:s0") &&\n'
               '\t\t    strstr(tcon, "u:object_r:adb_data_file:s0")) {\n'
               '\t\t\tavd.allowed &= ~0x00000002UL;\t/* file:read */\n'
@@ -2158,6 +2164,8 @@ jobs:
           [ "$SRC" = "1" ] || { echo "::error::policy source log wiring=$SRC (expected 1)"; exit 1; }
           FB=$(grep -c 'access:dsp-fallback' "$SF" || true)
           [ "$FB" = "3" ] || { echo "::error::dsp-fallback scrub wiring=$FB (expected 3: gate call + 2 scrub log lines)"; exit 1; }
+          SQN=$(grep -c 'avd.seqno = 1;' "$SF" || true)
+          [ "$SQN" = "1" ] || { echo "::error::access seqno stock-shape wiring=$SQN (expected 1)"; exit 1; }
           SEX=$(grep -c 'tclass == SECCLASS_FILE' "$SF" || true)
           [ "$SEX" = "0" ] || { echo "::error::dsp-fallback class gate still present=$SEX (policy value 6 vs kernel SECCLASS_FILE 7 -> dead code)"; exit 1; }
           SEC=$(grep -c 'SECCLASS_FILE' "$SF" || true)
@@ -5668,7 +5676,7 @@ jobs:
           set -euo pipefail
 
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
-          - Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
+          - 一句话说明：这是给 Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
           - 标签行：UAPI 7 · 35192 / 5.4 Non-GKI / SUSFS / 管理器 v3.0.0-r1
           - 本版改动：真实 UAPI 7（固定提交 5803ed42）、boot-completed 完整扫描、首次扫描恢复内核凭据、保留 KSU 与 SUSFS
           - 关键参数：reboot_gate=false；驱动提交 5803ed42d1076c18fd4a9a2f8affa24a5fd0876a；内核树 zttlove/android_kernel_xiaomi_sm8350_miyume @ 0acc1004；YML SHA-256 见下载页
