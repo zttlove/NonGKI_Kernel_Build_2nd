@@ -2289,17 +2289,19 @@ jobs:
           A2 = "\tINIT_WORK(&susfs_extra_works, susfs_run_extra_works);"
           if s.count(A2) != 1:
               raise SystemExit("susfs.c susfs_init anchor hits=%d" % s.count(A2))
-          s = s.replace(A2, A2 + "\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tsusfs_add_sus_path_kernel(\"/data/system/nyazygisk\");\n#endif")
+          s = s.replace(A2, A2 + "\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tsusfs_add_sus_path_kernel(\"/data/system/nyazygisk\");\n\t/* TrustAttestor L0: built-in CONFIG_KSU=y exposes\n\t * /sys/module/kernelsu through module parameters. Hide the inode at\n\t * the generic VFS lookup layer so stat/access/mkdirat/symlink and the\n\t * upgraded '/./' probe all see a stock nonexistent sysfs path.\n\t * uid<10000 and allowlisted root components retain full access. */\n\tsusfs_add_sus_path_kernel(\"/sys/module/kernelsu\");\n#endif")
 
           io.open(p, "w", encoding="utf-8").write(s)
           print("-- sus_path hide applied (slim65)")
           SUSPATH64_EOF
           H64=$(grep -c 'susfs_add_sus_path_kernel' fs/susfs.c || true)
-          [ "$H64" = "2" ] || { echo "::error::sus_path_kernel wiring=$H64 (expected 2: def + susfs_init call)"; exit 1; }
+          [ "$H64" = "3" ] || { echo "::error::sus_path_kernel wiring=$H64 (expected 3: def + 2 susfs_init calls)"; exit 1; }
           P64=$(grep -c 'nyazygisk' fs/susfs.c || true)
           [ "$P64" = "3" ] || { echo "::error::nyazygisk refs=$P64 (expected 3: idempotent marker + helper comment + init call)"; exit 1; }
           C64=$(grep -c 'susfs_add_sus_path_kernel("/data/system/nyazygisk")' fs/susfs.c || true)
           [ "$C64" = "1" ] || { echo "::error::sus_path_kernel call wiring=$C64 (expected 1)"; exit 1; }
+          KM=$(grep -c 'susfs_add_sus_path_kernel("/sys/module/kernelsu")' fs/susfs.c || true)
+          [ "$KM" = "1" ] || { echo "::error::kernelsu sysfs hiding wiring=$KM (expected 1)"; exit 1; }
           L64=$(grep -c 'LH_SUS_PATH_LOOP' fs/susfs.c || true)
           [ "$L64" -ge "3" ] || { echo "::error::sus_path_loop list refs=$L64 (expected >=3)"; exit 1; }
           echo "-- slim65 sus_path assertions passed"
