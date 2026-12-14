@@ -2289,7 +2289,7 @@ jobs:
           A2 = "\tINIT_WORK(&susfs_extra_works, susfs_run_extra_works);"
           if s.count(A2) != 1:
               raise SystemExit("susfs.c susfs_init anchor hits=%d" % s.count(A2))
-          s = s.replace(A2, A2 + "\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tsusfs_add_sus_path_kernel(\"/data/system/nyazygisk\");\n\t/* TrustAttestor L0: built-in CONFIG_KSU=y exposes\n\t * /sys/module/kernelsu through module parameters. Hide the inode at\n\t * the generic VFS lookup layer so stat/access/mkdirat/symlink and the\n\t * upgraded '/./' probe all see a stock nonexistent sysfs path.\n\t * uid<10000 and allowlisted root components retain full access. */\n\tsusfs_add_sus_path_kernel(\"/sys/module/kernelsu\");\n#endif")
+          s = s.replace(A2, A2 + "\n#ifdef CONFIG_KSU_SUSFS_SUS_PATH\n\tsusfs_add_sus_path_kernel(\"/data/system/nyazygisk\");\n\t/* TrustAttestor L0: built-in CONFIG_KSU=y exposes\n\t * /sys/module/kernelsu through module parameters. Hide the inode at\n\t * the generic VFS lookup layer so stat/access/mkdirat/symlink and the\n\t * upgraded '/./' probe all see a stock nonexistent sysfs path.\n\t * uid<10000 and allowlisted root components retain full access. */\n\tsusfs_add_sus_path_kernel(\"/sys/module/kernelsu\");\n#endif\n#ifdef CONFIG_KSU_SUSFS_SUS_MOUNT\n\t/* Duck Detector 'Zygote next' mount view: zygisk/LSPosed bind mounts\n\t * are created with mnt_id >= DEFAULT_KSU_MNT_ID (2000000000) and are\n\t * only filtered out of /proc/*/mountinfo while this key is on. Enable\n\t * it by default so non-ksu processes never see the bind mounts that\n\t * replace /apex/com.android.art/bin/dex2oat*, while the manager can\n\t * still toggle it at runtime through the SUSFS ioctl. */\n\tstatic_branch_enable(&susfs_is_hide_sus_mnts_for_non_su_procs_enabled);\n#endif")
 
           io.open(p, "w", encoding="utf-8").write(s)
           print("-- sus_path hide applied (slim65)")
@@ -2302,6 +2302,8 @@ jobs:
           [ "$C64" = "1" ] || { echo "::error::sus_path_kernel call wiring=$C64 (expected 1)"; exit 1; }
           KM=$(grep -c 'susfs_add_sus_path_kernel("/sys/module/kernelsu")' fs/susfs.c || true)
           [ "$KM" = "1" ] || { echo "::error::kernelsu sysfs hiding wiring=$KM (expected 1)"; exit 1; }
+          HM=$(grep -c 'static_branch_enable(&susfs_is_hide_sus_mnts_for_non_su_procs_enabled)' fs/susfs.c || true)
+          [ "$HM" = "2" ] || { echo "::error::mountinfo hiding enable wiring=$HM (expected 2: setter + susfs_init)"; exit 1; }
           L64=$(grep -c 'LH_SUS_PATH_LOOP' fs/susfs.c || true)
           [ "$L64" -ge "3" ] || { echo "::error::sus_path_loop list refs=$L64 (expected >=3)"; exit 1; }
           echo "-- slim65 sus_path assertions passed"
