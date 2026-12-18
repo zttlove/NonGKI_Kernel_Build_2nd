@@ -1704,15 +1704,18 @@ jobs:
               '\t/* slim65: DirtySepolicy fallback access fingerprints, scrubbed\n'
               '\t * to stock-deny for non-allowlisted callers. When the context\n'
               '\t * oracle answers EINVAL for lsposed_file, TrustAttestor falls\n'
-              '\t * back to two injected-rule fingerprints: KernelSU = kernel ->\n'
+              '\t * back to injected-rule fingerprints: KernelSU = kernel ->\n'
               '\t * adb_data_file:file read, LSPosed = system_server ->\n'
-              '\t * apk_data_file:file execute. Clear exactly those bits so the\n'
+              '\t * apk_data_file:file execute, Zygisk Next = zygote ->\n'
+              '\t * adb_data_file:dir search. Clear exactly those bits so the\n'
               '\t * answer matches the served clean stock policy (which carries\n'
-              '\t * neither rule). No-op when live policy is stock-shaped;\n'
+              '\t * none of the rules). No-op when live policy is stock-shaped;\n'
               '\t * allowlisted su/ksu callers keep live truth. file:read=0x2 /\n'
               '\t * file:execute=0x4000 follow the AOSP access_vectors common-file\n'
               '\t * order (classmap.h COMMON_FILE_PERMS: execute=index15=0x4000;\n'
               '\t * slim61.4 wrongly cleared 0x800=file:unlink - stable).\n'
+              '\t * dir:search=0x10000000: COMMON_FILE_PERMS has 25 bits,\n'
+              '\t * then dir add_name/remove_name/reparent/search = index 29.\n'
               '\t *\n'
               '\t * slim65 ROOT CAUSE: the old gate compared tclass with\n'
               '\t * SECCLASS_FILE and was DEAD CODE here. sel_write_access gets\n'
@@ -1747,6 +1750,14 @@ jobs:
               '\t\t\tavd.auditallow &= ~0x00004000UL;\n'
               '\t\t\t#if SLIM60_SEAL_DEBUG\n'
               '\t\t\tpr_warn("slim60dbg: node=access:dsp-fallback verdict=SCRUB perm=file:execute tclass=%u allowed=0x%x payload=%s %s\\n", tclass, avd.allowed, scon, tcon);\n'
+              '\t\t\t#endif\n'
+              '\t\t}\n'
+              '\t\tif (strstr(scon, "u:r:zygote:s0") &&\n'
+              '\t\t    strstr(tcon, "u:object_r:adb_data_file:s0")) {\n'
+              '\t\t\tavd.allowed &= ~0x10000000UL;\t/* dir:search (index 29) */\n'
+              '\t\t\tavd.auditallow &= ~0x10000000UL;\n'
+              '\t\t\t#if SLIM60_SEAL_DEBUG\n'
+              '\t\t\tpr_warn("slim60dbg: node=access:dsp-fallback verdict=SCRUB perm=dir:search tclass=%u allowed=0x%x payload=%s %s\\n", tclass, avd.allowed, scon, tcon);\n'
               '\t\t\t#endif\n'
               '\t\t}\n'
               '\t}\n'
@@ -2160,7 +2171,7 @@ jobs:
           FD=$(grep -c 'static bool slim60_su_chain_caller' "$SF" || true)
           [ "$FD" = "2" ] || { echo "::error::gate helper decl count=$FD (expected 2: fwd decl + def)"; exit 1; }
           D=$(grep -c 'pr_warn("slim60dbg' "$SF" || true)
-          [ "$D" = "11" ] || { echo "::error::slim60dbg pr_warn sites=$D (expected 11: sid_to_context-fail + verdict line + policy:read src + 2x dsp-fallback scrub + 6x NEUTER)"; exit 1; }
+          [ "$D" = "12" ] || { echo "::error::slim60dbg pr_warn sites=$D (expected 12: sid_to_context-fail + verdict line + policy:read src + 3x dsp-fallback scrub + 6x NEUTER)"; exit 1; }
           WBV=$(grep -c 'verdict=NEUTER' "$SF" || true)
           [ "$WBV" = "6" ] || { echo "::error::NEUTER log wiring=$WBV (expected 6: one per seal node)"; exit 1; }
           EX=$(grep -c 'PROCESS__EXECMEM' "$SF" || true)
@@ -2170,7 +2181,7 @@ jobs:
           SRC=$(grep -c 'policy:read src=' "$SF" || true)
           [ "$SRC" = "1" ] || { echo "::error::policy source log wiring=$SRC (expected 1)"; exit 1; }
           FB=$(grep -c 'access:dsp-fallback' "$SF" || true)
-          [ "$FB" = "3" ] || { echo "::error::dsp-fallback scrub wiring=$FB (expected 3: gate call + 2 scrub log lines)"; exit 1; }
+          [ "$FB" = "4" ] || { echo "::error::dsp-fallback scrub wiring=$FB (expected 4: gate call + 3 scrub log lines)"; exit 1; }
           SQN=$(grep -c 'avd.seqno = 1;' "$SF" || true)
           [ "$SQN" = "1" ] || { echo "::error::access seqno stock-shape wiring=$SQN (expected 1)"; exit 1; }
           SEX=$(grep -c 'tclass == SECCLASS_FILE' "$SF" || true)
@@ -5759,7 +5770,7 @@ jobs:
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
           - 一句话说明：这是给 Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
           - 标签行：UAPI 7 · 35192 / 5.4 Non-GKI / SUSFS / 管理器 v3.0.0-r1
-          - 本版改动：真实 UAPI 7（固定提交 5803ed42，GitHub 镜像修复）、boot-completed 完整扫描、首次扫描恢复内核凭据、春秋 access seqno 对齐、隐藏 /sys/module/kernelsu、默认隐藏 Zygisk 绑定挂载、NyaZygisk memfd 映射名定向伪装、保留 KSU 与 SUSFS
+          - 本版改动：真实 UAPI 7（固定提交 5803ed42，GitHub 镜像修复）、boot-completed 完整扫描、首次扫描恢复内核凭据、春秋 access seqno 对齐、隐藏 /sys/module/kernelsu、默认隐藏 Zygisk 绑定挂载、NyaZygisk memfd 映射名定向伪装、Zygisk Next 的 zygote→adb_data_file dir:search 应答对齐、保留 KSU 与 SUSFS
           - 关键参数：reboot_gate=false；驱动提交 5803ed42d1076c18fd4a9a2f8affa24a5fd0876a；内核树 zttlove/android_kernel_xiaomi_sm8350_miyume @ 0acc1004；YML SHA-256 见下载页
           RELEASE_EOF
 
