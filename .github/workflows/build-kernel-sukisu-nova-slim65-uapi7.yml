@@ -5337,6 +5337,76 @@ jobs:
             || { echo "::error::%100s still present in fts_spi"; exit 1; }
           echo "-- verified: fts_spi sscanf width fixed, no %100s left"
 
+      - name: Camouflage NyaZygisk memfd map names (slim65)
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          MMU="fs/proc/task_mmu.c"
+          test -f "$MMU" || { echo "::error::task_mmu.c not found"; exit 1; }
+          python3 - "$MMU" <<'SLIM65MAPS_EOF'
+          import sys
+          p = sys.argv[1]
+          s = open(p, encoding='utf-8', errors='surrogateescape').read()
+          if 'slim65_is_zygisk_memfd_file' in s:
+              print('slim65 NyaZygisk memfd camouflage already present - skipping')
+              sys.exit(0)
+
+          include_anchor = '#include <linux/ctype.h>\n'
+          helper_anchor = 'static void\nshow_map_vma(struct seq_file *m, struct vm_area_struct *vma)\n'
+          output_anchor = (
+              '\tif (file) {\n'
+              '\t\tseq_pad(m, \' \');\n'
+              '\t\tseq_file_path(m, file, "\\n");\n'
+              '\t\tgoto done;\n'
+              '\t}\n'
+          )
+          for tag, anchor in [('include', include_anchor), ('helper', helper_anchor), ('output', output_anchor)]:
+              n = s.count(anchor)
+              if n != 1:
+                  sys.exit('::error::%s anchor hits=%d - NOT applied' % (tag, n))
+
+          s = s.replace(include_anchor, include_anchor + '#include <linux/cred.h>\n', 1)
+          helper = (
+              '/* slim65: BuiltZygisk loads modules through memfds named\n'
+              ' * runtime-ext/native-ext. Its WebUI exclusion setting is not\n'
+              ' * honored by some integrated providers, so the names remain\n'
+              ' * visible in /proc/self/maps and smaps. Present those two\n'
+              ' * memfds with ART\'s stock jit-cache shape for app readers.\n'
+              ' * Only the displayed pathname changes: VMA addresses, flags,\n'
+              ' * offsets, dev and inode stay intact; root/shell see reality. */\n'
+              'static bool slim65_is_zygisk_memfd_file(const struct file *file)\n'
+              '{\n'
+              '\tconst char *name;\n\n'
+              '\tif (!file || current_uid().val < 10000)\n'
+              '\t\treturn false;\n'
+              '\tname = file->f_path.dentry->d_name.name;\n'
+              '\tif (!name)\n'
+              '\t\treturn false;\n'
+              '\treturn strstr(name, "memfd:runtime-ext") != NULL ||\n'
+              '\t       strstr(name, "memfd:native-ext") != NULL;\n'
+              '}\n\n'
+          )
+          s = s.replace(helper_anchor, helper + helper_anchor, 1)
+          output_repl = (
+              '\tif (file) {\n'
+              '\t\tseq_pad(m, \' \');\n'
+              '\t\tif (slim65_is_zygisk_memfd_file(file))\n'
+              '\t\t\tseq_puts(m, "/memfd:jit-cache (deleted)\\n");\n'
+              '\t\telse\n'
+              '\t\t\tseq_file_path(m, file, "\\n");\n'
+              '\t\tgoto done;\n'
+              '\t}\n'
+          )
+          s = s.replace(output_anchor, output_repl, 1)
+          open(p, 'w', encoding='utf-8', errors='surrogateescape').write(s)
+          print('task_mmu.c: slim65 NyaZygisk memfd name camouflage applied')
+          SLIM65MAPS_EOF
+          grep -q 'slim65_is_zygisk_memfd_file' "$MMU" \
+            || { echo "::error::memfd helper missing"; exit 1; }
+          grep -q '/memfd:jit-cache (deleted)' "$MMU" \
+            || { echo "::error::memfd stock display name missing"; exit 1; }
+          grep -n -A8 'if (slim65_is_zygisk_memfd_file(file))' "$MMU"
+
       - name: Fix unused label reset_assert in dwc3-qcom.c (no behavior change)
         working-directory: kernel
         continue-on-error: true
@@ -5687,7 +5757,7 @@ jobs:
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
           - 一句话说明：这是给 Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
           - 标签行：UAPI 7 · 35192 / 5.4 Non-GKI / SUSFS / 管理器 v3.0.0-r1
-          - 本版改动：真实 UAPI 7（固定提交 5803ed42）、boot-completed 完整扫描、首次扫描恢复内核凭据、春秋 access seqno 对齐、隐藏 /sys/module/kernelsu、默认隐藏 Zygisk 绑定挂载、保留 KSU 与 SUSFS
+          - 本版改动：真实 UAPI 7（固定提交 5803ed42）、boot-completed 完整扫描、首次扫描恢复内核凭据、春秋 access seqno 对齐、隐藏 /sys/module/kernelsu、默认隐藏 Zygisk 绑定挂载、NyaZygisk memfd 映射名定向伪装、保留 KSU 与 SUSFS
           - 关键参数：reboot_gate=false；驱动提交 5803ed42d1076c18fd4a9a2f8affa24a5fd0876a；内核树 zttlove/android_kernel_xiaomi_sm8350_miyume @ 0acc1004；YML SHA-256 见下载页
           RELEASE_EOF
 
