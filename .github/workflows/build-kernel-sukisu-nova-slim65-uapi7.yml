@@ -91,7 +91,9 @@ env:
   OUTPUT_DIR: out
   CLANG_DIR: ${{ github.workspace }}/toolchains/clang
   KERNEL_DIR: ${{ github.workspace }}/kernel
-  SUKISU_REPO: https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git
+  # The former Gitea endpoint now returns repository-not-found. This GitHub
+  # mirror serves the exact same pinned UAPI 7 commit; do not move the pin.
+  SUKISU_REPO: https://github.com/ShirkNeko/SukiSU-Ultra.git
   SUKISU_BRANCH: builtin
   SUKISU_PIN: "5803ed42d1076c18fd4a9a2f8affa24a5fd0876a"
   # v3.0.0-r1 manager identity; keep it tied to the verified UAPI 7 source pin.
@@ -5757,7 +5759,7 @@ jobs:
           cat > /tmp/release-notes.md <<'RELEASE_EOF'
           - 一句话说明：这是给 Xiaomi 11 Ultra（sm8350 / 5.4）用的 Actions 内核工作流，换成真实 UAPI 7 驱动并修复加冕缺口
           - 标签行：UAPI 7 · 35192 / 5.4 Non-GKI / SUSFS / 管理器 v3.0.0-r1
-          - 本版改动：真实 UAPI 7（固定提交 5803ed42）、boot-completed 完整扫描、首次扫描恢复内核凭据、春秋 access seqno 对齐、隐藏 /sys/module/kernelsu、默认隐藏 Zygisk 绑定挂载、NyaZygisk memfd 映射名定向伪装、保留 KSU 与 SUSFS
+          - 本版改动：真实 UAPI 7（固定提交 5803ed42，GitHub 镜像修复）、boot-completed 完整扫描、首次扫描恢复内核凭据、春秋 access seqno 对齐、隐藏 /sys/module/kernelsu、默认隐藏 Zygisk 绑定挂载、NyaZygisk memfd 映射名定向伪装、保留 KSU 与 SUSFS
           - 关键参数：reboot_gate=false；驱动提交 5803ed42d1076c18fd4a9a2f8affa24a5fd0876a；内核树 zttlove/android_kernel_xiaomi_sm8350_miyume @ 0acc1004；YML SHA-256 见下载页
           RELEASE_EOF
 
